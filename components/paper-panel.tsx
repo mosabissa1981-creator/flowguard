@@ -6,12 +6,13 @@ import { Wallet } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 import { formatExpiry, formatStrike } from "@/lib/format";
+import { BOARD_REFRESH_MS } from "@/lib/refresh";
 import type { BookStats, PaperClosed, PaperPosition } from "@/lib/paper-core";
 import type { PaperView } from "@/lib/paper";
 
 type AiPanel = NonNullable<PaperView["aiTrader"]>;
 
-const POLL_MS = 5 * 60_000;
+const POLL_MS = BOARD_REFRESH_MS;
 
 const money = (n: number) => `${n < 0 ? "−" : ""}$${Math.abs(n).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const signed = (n: number) => `${n > 0 ? "+" : n < 0 ? "−" : ""}$${Math.abs(n).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;

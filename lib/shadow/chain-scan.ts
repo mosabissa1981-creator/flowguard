@@ -1,9 +1,11 @@
 import "server-only";
 
+import { kvGet, kvSet } from "@/lib/kv";
 import { toNumber } from "@/lib/numbers";
 import { tradingDateET } from "@/lib/session";
 import { getSessionTape } from "@/lib/session-tape";
 import { etClock } from "@/lib/shadow/budget";
+import { CHAIN_DISCLAIMER, CHAIN_RULE } from "@/lib/shadow/desk-copy";
 import { loadDoc, persistenceMode, saveDoc } from "@/lib/shadow/store";
 import { fetchChainSnapshot, hasUnusualWhalesKey } from "@/lib/uw";
 import { isUwBlocked } from "@/lib/uw-quota";
@@ -17,11 +19,12 @@ import { runAsUwJob, uwJobBudgetOk } from "@/lib/uw-usage";
  */
 const KIND = "chain-scan";
 const PREV_KIND = "chain-scan-prev";
+/** Tiny stamp so a tick can skip gunzip/parse of the hits doc until the next scan is due. */
+const SCAN_AT_KEY = "flowguard/shadow/chain-scan-at";
 const SCAN_EVERY_MS = 20 * 60_000;
 const TOP_N = 30;
 const MAX_HITS = 600;
-export const CHAIN_RULE =
-  "Every ~20 min in market hours: full chain (top 500 non-zero-volume contracts) for the top 30 tickers by morning flow premium. Building = Δask volume since last scan ≥ max(200, 10% of OI) and ≥ 65% of new ask+bid volume, DTE 3–45, |delta| 0.15–0.60.";
+export { CHAIN_RULE };
 
 type Snap = Record<string, [number, number, number, number]>; // ask_vol, bid_vol, oi, mid
 export type ChainHit = {
@@ -70,12 +73,29 @@ async function topTickers(): Promise<string[]> {
   return [...prem.entries()].sort((a, b) => b[1] - a[1]).slice(0, TOP_N).map(([t]) => t);
 }
 
+async function rememberScan(at: string): Promise<void> {
+  await kvSet(SCAN_AT_KEY, at, { tier: "hot", ttlSec: 36 * 3600 }).catch(() => false);
+}
+
 async function scan(now: Date): Promise<ChainDoc> {
   const day = tradingDateET(now);
-  const doc = (await loadDoc<ChainDoc>(KIND, day, { fresh: true })) ?? empty(day);
   const c = etClock(now);
-  if (!c.weekday || c.minutes < 9 * 60 + 40 || c.minutes >= 16 * 60) return { ...doc, note: "scans run 9:40–16:00 ET" };
-  if (doc.lastScanAt && now.getTime() - new Date(doc.lastScanAt).getTime() < SCAN_EVERY_MS) return doc;
+  if (!c.weekday || c.minutes < 9 * 60 + 40 || c.minutes >= 16 * 60) {
+    const idle = (await loadDoc<ChainDoc>(KIND, day)) ?? empty(day);
+    return { ...idle, note: "scans run 9:40–16:00 ET" };
+  }
+  // The hits doc and the previous-snapshot doc are large. A tiny stamp avoids parsing them on the ticks in between.
+  const stamp = await kvGet<string>(SCAN_AT_KEY, { maxAgeMs: 60_000 });
+  const stampMs = typeof stamp === "string" ? Date.parse(stamp) : NaN;
+  if (Number.isFinite(stampMs) && now.getTime() - stampMs < SCAN_EVERY_MS) {
+    // Tick-only path. The desk reads the stored doc through read-desk and does not need this copy.
+    return { ...empty(day), lastScanAt: new Date(stampMs).toISOString(), note: "next scan not due" };
+  }
+  const doc = (await loadDoc<ChainDoc>(KIND, day, { fresh: true })) ?? empty(day);
+  if (doc.lastScanAt && now.getTime() - new Date(doc.lastScanAt).getTime() < SCAN_EVERY_MS) {
+    await rememberScan(doc.lastScanAt);
+    return doc;
+  }
   if (!(await hasUnusualWhalesKey()) || (await isUwBlocked())) return { ...doc, note: "UW unavailable — skipped" };
   if (!(await uwJobBudgetOk(TOP_N + 50))) return { ...doc, note: "UW daily budget near 35,000 — paused until 8 PM ET reset" };
 
@@ -140,6 +160,7 @@ async function scan(now: Date): Promise<ChainDoc> {
   const out: ChainDoc = { ...doc, updatedAt: at, lastScanAt: at, scans: doc.scans + 1, uwCalls: doc.uwCalls + calls, hits: doc.hits.slice(-MAX_HITS), note: null };
   await saveDoc(PREV_KIND, day, { ...prev, ...next });
   await saveDoc(KIND, day, out);
+  await rememberScan(at);
   return out;
 }
 
@@ -151,7 +172,7 @@ export async function loadChainScan(opts: { day?: string; now?: Date; refresh?: 
     const scored = doc.hits.filter((h) => h.maxGainPct != null);
     return {
       mode: "test" as const,
-      disclaimer: "TEST / SHADOW lane — logged only, never feeds live picks. Not financial advice.",
+      disclaimer: CHAIN_DISCLAIMER,
       persistence: persistenceMode(),
       rule: CHAIN_RULE,
       summary: { hits: doc.hits.length, scored: scored.length, reached20: scored.filter((h) => (h.maxGainPct ?? 0) >= 20).length, reached40: scored.filter((h) => (h.maxGainPct ?? 0) >= 40).length },

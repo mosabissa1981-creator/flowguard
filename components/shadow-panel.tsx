@@ -3,11 +3,13 @@
 import { useCallback, useEffect, useState } from "react";
 import { FlaskConical } from "lucide-react";
 
+import { useGapChase } from "@/components/gap-chase";
 import { Badge } from "@/components/ui/badge";
+import { BOARD_REFRESH_MS } from "@/lib/refresh";
 import { cn } from "@/lib/utils";
 import type { BriefDoc, ReleaseReadDoc, ShadowCandidate, ShadowModuleId, ShadowVerdict } from "@/lib/shadow/types";
 
-const POLL_MS = 15 * 60_000;
+const POLL_MS = BOARD_REFRESH_MS;
 
 type ShadowView = {
   day: string;
@@ -47,31 +49,32 @@ type SideCols = {
   ft: Record<string, { byWindow: Record<string, string> }>;
 };
 
-/** Gap-chase + follow-through shadow columns (TEST only; fetched after the board loads). */
+/** Follow-through column (TEST only). Gap-chase comes from the provider so the desk does not fetch it twice. */
 function useSideCols(): SideCols {
-  const [cols, setCols] = useState<SideCols>({ gap: {}, ft: {} });
+  const gapView = useGapChase().view;
+  const [ft, setFt] = useState<SideCols["ft"]>({});
   useEffect(() => {
     let alive = true;
     const load = async () => {
       try {
-        const [g, f] = await Promise.all([
-          fetch("/api/shadow/gap-chase", { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)),
-          fetch("/api/shadow/follow-through", { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)),
-        ]);
-        if (alive) setCols({ gap: g?.rows ?? {}, ft: f?.rows ?? {} });
+        const r = await fetch("/api/shadow/follow-through");
+        const body = r.ok ? await r.json() : null;
+        if (alive) setFt(body?.rows ?? {});
       } catch {
         // shadow only
       }
     };
     const first = setTimeout(() => void load(), 6000);
-    const id = setInterval(() => void load(), 3 * 60_000);
+    const id = setInterval(() => void load(), POLL_MS);
     return () => {
       alive = false;
       clearTimeout(first);
       clearInterval(id);
     };
   }, []);
-  return cols;
+  const gap: SideCols["gap"] = {};
+  for (const [key, row] of Object.entries(gapView?.rows ?? {})) gap[key] = { verdict: row.verdict, reasons: row.reasons };
+  return { gap, ft };
 }
 
 const FT_GLYPH: Record<string, string> = { contract: "✓✓", ticker: "✓", none: "✗", pending: "…" };

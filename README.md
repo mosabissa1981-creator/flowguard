@@ -187,7 +187,7 @@ re-ranks or changes live picks, the AI review or paper fills.**
   1,802 gap-up-morning call candidates — flagged 40.4% win (495W/729L/111F) vs kept 46.5% (198W/228L/41F),
   baseline 42.0%. It cuts ~76% of losers but ~71% of winners, so it stays a flag. Oct 6 2026: all 11 morning
   calls on the book would have been flagged (5 losers, 6 flat, 0 winners).
-- UW: SPY/QQQ + pick tickers `stock-state` (12-min cache), recomputed at most every 3 min in market hours.
+- UW: SPY/QQQ + pick tickers `stock-state` (12-min cache). The study tick refreshes the log about every 15 minutes in market hours. The desk only reads that stored log.
 
 ## Paper account (test mode — fake money)
 
@@ -224,10 +224,10 @@ Never places orders and never changes live picks.
 - **Fill:** live UW ask when the pick is taken (batched `option-contracts?option_symbol[]=…`, one call per underlying);
   no ask → alert price +5%. **Exit:** live bid when it reaches the pick's target/stop (its exit-plan %, applied to the
   fill) or at the time stop (15:30 ET on the plan date; lottery: expiry day, +100% take-profit, no stop). No bid → last −5%.
-- **Ticks:** after responses on `/api/ai-picks`, `/api/lanes`, `/api/puts`, `/api/lottery`, `/api/watches/check`, `/api/paper`
-  (shared Redis gap `PAPER_TICK_GAP_S`, default 120 s, market hours only); exits re-quoted at most every 15 min.
+- **Ticks:** after responses on `/api/ai-picks`, `/api/lanes`, `/api/puts`, `/api/lottery`, `/api/watches/check`, `/api/paper`,
+  and from `/api/shadow/tick` (shared Redis gap `PAPER_TICK_GAP_S`, default 600 s, market hours only); exits are re-quoted on that same 10-minute cadence.
   Daily Vercel crons `/api/paper?tick=1` at 19:40 and 20:40 UTC force a tick for time stops after 15:30 ET.
-- **UW budget:** `PAPER_UW_DAILY_CAP` (default 800) quote calls/day; typical ≈ 26 checks × distinct open underlyings.
+- **UW budget:** `PAPER_UW_DAILY_CAP` (default 800) quote calls/day; typical ≈ 39 checks × distinct open underlyings.
 - **Storage:** Redis `paper:positions`, `paper:closed`, `paper:balance`, `paper:main-picks`, `paper:snapshot:YYYY-MM-DD`.
   The study routine saves `GET /api/paper?day=YYYY-MM-DD` (or plain `/api/paper` after the close) as `study/paper-YYYY-MM-DD.json`.
 - **External test trade (admin):** `POST /api/paper?key=<AI_PICKS_ADMIN_SECRET>` with
@@ -294,22 +294,19 @@ Logged only — never change live picks, the AI review or paper fills.
 
 | Endpoint | What it logs | UW calls/day (est.) |
 |---|---|---|
-| `/api/shadow/fade-watch?day=YYYY-MM-DD` | Early fade warnings on open paper positions (bid-side takeover, −10% from entry, ticker tide flip) | ~3,000 |
-| `/api/shadow/follow-through?day=YYYY-MM-DD` | 2nd ask-side print on the contract / ticker within 15/30/60 min (session tape) | 0 |
+| `/api/shadow/fade-watch?day=YYYY-MM-DD` | Early fade warnings on open paper positions (bid-side takeover, −10% from entry, ticker tide flip). Refreshed about every 15 min by the study tick; the desk reads the stored log. | ~700 |
+| `/api/shadow/follow-through?day=YYYY-MM-DD` | 2nd ask-side print on the contract / ticker within 15/30/60 min (session tape). Statuses are taken from print times, so a 15-min refresh still closes each window. | 0 |
 | `/api/shadow/chain-scan?day=YYYY-MM-DD` | Whole-chain "ask building" hits, top 30 tickers, every ~20 min, self-scored | ~600 |
 | `/api/uw-usage?day=YYYY-MM-DD` | UW calls by job + whole-token count (UW day resets 8 PM ET) | 0 |
-| `/api/shadow/tick` | Runs the jobs (≤ 1 per 170 s) | — |
+| `/api/shadow/tick` | Paper about every 10 min; fade-watch, gap-chase, follow-through and optional AI lanes about every 15 min | — |
 
-Scheduling: 88 daily Vercel crons on `/api/shadow/tick` spread over 13:00–20:59 UTC Mon–Fri (Hobby = once/day each, ±59 min),
-plus the gap-chase poll from open browsers, plus the optional box loop `scripts/study/shadow-ticker.sh`.
+Scheduling: 49 daily Vercel crons on `/api/shadow/tick`, one every 10 minutes from 13:00–20:50 UTC plus 20:55 UTC, Mon–Fri (Hobby = once/day each, ±59 min). The desk does not start a tick. Optional box loop: `scripts/study/shadow-ticker.sh`.
 New jobs stop when UW's daily count reaches `UW_JOBS_STOP_AT` (default 35,000), leaving ~2,500 of the 37,500 ceiling for the live site.
 Backtest: `scripts/study/intraday-signals-backtest.py` → `study/intraday-signals-backtest.json`.
 
 ### Paper ticks + tracking-only list (TEST)
 
-- `/api/shadow/tick` (88 daily Vercel crons + box loop) now also runs the paper tick: entries + exits every tick
-  (exits ≤ 15 min), and once a day after 15:30 ET a forced exit check so time stops close before the bell. Before,
-  paper ticks only ran when someone loaded the site.
+- `/api/shadow/tick` (49 daily Vercel crons + box loop) runs the paper tick about every 10 minutes: entries and exit checks. Once a day after 15:30 ET a forced exit check closes time stops before the bell. A stop or target is filled on the next check after the bid crosses it, about 10 minutes later when the cron lands on time. Hobby jitter (±59 min) can stretch one gap when the desk is closed; an open desk still requests a paper tick every 15 minutes. The prices and the 2:30 PM CT time stop are unchanged.
 - `tracking` in `/api/paper`: picks skipped by the 1-contract > 5% rule are followed at 1 contract with the same
   target/stop/time-stop. TRACKING ONLY — not in any balance or book stats; sizing (2%/trade, 10% open cap) unchanged.
 
