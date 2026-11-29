@@ -1,8 +1,9 @@
 import "server-only";
 
-import { loadPaperView } from "@/lib/paper";
+import { loadOpenPaperPositions } from "@/lib/paper";
 import { tradingDateET } from "@/lib/session";
 import { etClock } from "@/lib/shadow/budget";
+import { FADE_BACKTEST, FADE_DISCLAIMER, FADE_RULE } from "@/lib/shadow/desk-copy";
 import { loadDoc, persistenceMode, saveDoc } from "@/lib/shadow/store";
 import { fetchContractTradesRaw, fetchNetPremTicks, fetchTickerOptionQuotes, hasUnusualWhalesKey } from "@/lib/uw";
 import { isUwBlocked } from "@/lib/uw-quota";
@@ -14,12 +15,10 @@ import { runAsUwJob, uwJobBudgetOk } from "@/lib/uw-usage";
  * Never closes, alters or re-ranks anything — paper exits, live picks and the AI review are untouched.
  */
 const KIND = "fade-watch";
-const RECOMPUTE_MS = 3.5 * 60_000;
+/** Same-instance guard. The study tick holds the cross-instance lock for 15 min. */
+const RECOMPUTE_MS = 12 * 60_000;
 const MAX_POSITIONS = 30;
-export const FADE_RULE =
-  "Signals: S1 bid-side takeover = bid-side premium on the contract since entry ≥ $25k and ≥ 60% of ask+bid; S2 mark ≤ entry −10%; S3 ticker tide flip = ticker net (call−put) premium over the last 30 min ≥ $200k against the position. Warning = S2 with S1 or S3, or S1 with S3. Logged only.";
-export const FADE_BACKTEST =
-  "2-year proxy replay (14,942 candidates, alert-level flow only, market tide for S3): warned 453 → 139W/291L/23F (32.3% win, 64% losers) vs not warned 39.7% win (55% losers). prem−10 + tide flip: 23.6% win (n=171); all three: 16% (n=27). Only 3.5% of losers got a warning in the proxy (sparse alert data) — the live check uses full trades, so expect more.";
+export { FADE_RULE, FADE_BACKTEST };
 
 export type FadeSignals = { bidTakeover: boolean; premDown10: boolean; tideFlip: boolean };
 export type FadeRow = {
@@ -77,8 +76,9 @@ async function compute(now: Date): Promise<FadeDoc> {
   if (!(await uwJobBudgetOk(150))) return { ...doc, note: "UW daily budget near 35,000 — paused until 8 PM ET reset" };
 
   return runAsUwJob(KIND, async () => {
-    const view = await loadPaperView(now);
-    const open = view.open.filter((p) => (p.side === "call" || p.side === "put") && p.contract).slice(0, MAX_POSITIONS);
+    const open = (await loadOpenPaperPositions())
+      .filter((p) => (p.side === "call" || p.side === "put") && p.contract)
+      .slice(0, MAX_POSITIONS);
     let calls = 0;
     const byTicker = new Map<string, typeof open>();
     for (const p of open) byTicker.set(p.ticker, [...(byTicker.get(p.ticker) ?? []), p]);
@@ -179,7 +179,7 @@ export async function loadFadeWatch(opts: { day?: string; now?: Date; refresh?: 
   const today = tradingDateET(now);
   const wrap = (doc: FadeDoc) => ({
     mode: "test" as const,
-    disclaimer: "TEST / SHADOW — early fade warnings are logged only; paper exits, live picks and the AI review are untouched. Not financial advice.",
+    disclaimer: FADE_DISCLAIMER,
     persistence: persistenceMode(),
     rule: FADE_RULE,
     backtest: FADE_BACKTEST,

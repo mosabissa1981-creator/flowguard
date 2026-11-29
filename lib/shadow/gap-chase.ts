@@ -8,6 +8,7 @@ import { loadPremoveShortlist } from "@/lib/premove";
 import { tradingDateET } from "@/lib/session";
 import { getSessionTape } from "@/lib/session-tape";
 import { etClock } from "@/lib/shadow/budget";
+import { GAP_CHASE_BACKTEST, GAP_CHASE_DISCLAIMER, GAP_CHASE_RULE } from "@/lib/shadow/desk-copy";
 import { evaluateGapChase, marketFromStates, type GapChaseMarket, type GapChaseVerdict } from "@/lib/shadow/gap-chase-core";
 import { loadDoc, persistenceMode, saveDoc } from "@/lib/shadow/store";
 import { fetchStockStates, hasUnusualWhalesKey, type StockState } from "@/lib/uw";
@@ -18,13 +19,14 @@ import type { FlowAlert, RankedFlow } from "@/lib/types";
  * TEST / SHADOW "gap-up chase" checker. Reads the live Picks / Premove / Morning / AI lists, computes a
  * verdict per call contract and LOGS it (flowguard/shadow/gap-chase-<day>.json) so the study book can
  * score it. Display-only flags — never filters, re-ranks or changes live picks, the AI review or paper.
- * UW: SPY/QQQ + pick tickers stock-state (12-min cache) per recompute; recompute ≤ every 3 min.
+ * UW: SPY/QQQ + pick tickers stock-state (12-min cache) per recompute. The study tick
+ * refreshes this about every 15 min; desk polls only read the stored log.
  */
-export const GAP_CHASE_DISCLAIMER =
-  "TEST / SHADOW — gap-up chase checker. Flags only; never changes live picks, the AI review or paper fills. Not financial advice.";
+export { GAP_CHASE_DISCLAIMER };
 
 const KIND = "gap-chase";
-const RECOMPUTE_MS = 3 * 60_000;
+/** Same-instance guard. The cross-instance study lock is 15 min, so this stays under that. */
+const RECOMPUTE_MS = 12 * 60_000;
 const MAX_TICKERS = 16;
 
 export type GapChaseRow = GapChaseVerdict & {
@@ -63,11 +65,6 @@ export type GapChaseView = GapChaseDoc & {
   rule: string;
   backtest: string;
 };
-
-const RULE =
-  "Gap-down day = SPY or QQQ open ≤ −0.3%: puts printed 9:30–11:00 ET on stocks already down 1–3% are flagged (−6). Gap-up day = SPY or QQQ open ≥ +0.3% vs prior close. Calls printed 9:30–11:00 ET on a gap-up need a 2nd ask-side print on the same contract or a ≥0.3% pullback before they count; calls on stocks already ≥ +2% at the print get a shadow penalty (−6, −10 at ≥ +3%).";
-const BACKTEST =
-  "Puts (gap-down mornings, 1,151): flagged 26.4% win (72W/201L/32F) vs kept 40.4% (308W/455L/83F), baseline 36.7%; held in both years. Calls: 2-year replay (499 sessions, 8,388 scored call candidates; 131 gap-up days): on gap-up mornings flagged calls won 40.4% (495W/729L/111F) vs kept 46.5% (198W/228L/41F), baseline 42.0%. Cuts ~76% of losers but ~71% of winners → flag/penalty, not a filter.";
 
 let memo: { at: number; day: string; doc: GapChaseDoc } | null = null;
 let inflight: Promise<GapChaseDoc> | null = null;
@@ -224,20 +221,34 @@ async function compute(now: Date): Promise<GapChaseDoc> {
   return doc;
 }
 
-export async function loadGapChase(opts: { day?: string; now?: Date } = {}): Promise<GapChaseView> {
+const emptyGap = (day: string): GapChaseDoc => ({
+  day,
+  updatedAt: "",
+  market: { spyGapPct: null, qqqGapPct: null, gapDay: false, capturedAt: null },
+  rows: {},
+  uwCalls: 0,
+  log: [],
+});
+
+export async function loadGapChase(opts: { day?: string; now?: Date; refresh?: boolean } = {}): Promise<GapChaseView> {
   const now = opts.now ?? new Date();
   const today = tradingDateET(now);
   const wrap = (doc: GapChaseDoc): GapChaseView => ({
     mode: "test",
     disclaimer: GAP_CHASE_DISCLAIMER,
     persistence: persistenceMode(),
-    rule: RULE,
-    backtest: BACKTEST,
+    rule: GAP_CHASE_RULE,
+    backtest: GAP_CHASE_BACKTEST,
     ...doc,
   });
   if (opts.day && opts.day !== today) {
     const doc = await loadDoc<GapChaseDoc>(KIND, opts.day);
-    return wrap(doc ?? { day: opts.day, updatedAt: "", market: { spyGapPct: null, qqqGapPct: null, gapDay: false, capturedAt: null }, rows: {}, uwCalls: 0, log: [] });
+    return wrap(doc ?? emptyGap(opts.day));
+  }
+  // Desk and follow-through reads must not rescore Picks / Morning / Premove. Only the study tick refreshes.
+  if (!opts.refresh) {
+    if (memo && memo.day === today && now.getTime() - memo.at < RECOMPUTE_MS) return wrap(memo.doc);
+    return wrap((await loadDoc<GapChaseDoc>(KIND, today)) ?? emptyGap(today));
   }
   if (memo && memo.day === today && now.getTime() - memo.at < RECOMPUTE_MS) return wrap(memo.doc);
   if (!inflight) {

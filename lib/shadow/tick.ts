@@ -6,21 +6,31 @@ import { tradingDateET } from "@/lib/session";
 import { loadChainScan } from "@/lib/shadow/chain-scan";
 import { loadFadeWatch } from "@/lib/shadow/fade-watch";
 import { loadFollowThrough } from "@/lib/shadow/follow-through";
-import { runTastyCompare } from "@/lib/shadow/tasty-compare";
-import { claudeSecondEnabled, runClaudeSecond } from "@/lib/shadow/claude-second";
-import { gptThirdEnabled, runGptThird } from "@/lib/shadow/gpt-third";
-import { grokGexDexEnabled, runGrokGexDex } from "@/lib/shadow/grok-gex-dex";
-import { grokWideEnabled, runGrokWide } from "@/lib/shadow/wide-pool";
-import { tastyTestEnabled } from "@/lib/tasty";
+import { loadGapChase } from "@/lib/shadow/gap-chase";
 import { etClock } from "@/lib/shadow/budget";
 import { flushUwUsage, runAsUwJob } from "@/lib/uw-usage";
 
-/** One shared tick for the intraday shadow jobs; at most once per ~170 s across all instances. */
+/**
+ * Paper/exits run on this lock. Hobby crons are once per path, spaced 10 minutes, and can land
+ * ±59 minutes, so the lock is what actually spaces the work.
+ */
+const TICK_LOCK_SEC = 10 * 60;
+/**
+ * Fade-watch, gap-chase (which rescores the live lists), follow-through, and the optional AI lanes.
+ * Chain scan keeps its own 20-minute gate and a cheap stamp, so it can ride every tick.
+ */
+const STUDY_LOCK_SEC = 15 * 60;
+
+function wideLaneOn(): boolean {
+  return process.env.FLOWGUARD_GROK_WIDE === "1" && process.env.FLOWGUARD_LESSONS_TEST === "1";
+}
+
+/** One shared tick for paper exits and the intraday shadow jobs. */
 export async function runShadowTick(now = new Date()) {
   const c = etClock(now);
   if (!c.weekday || c.minutes < 9 * 60 + 30 || c.minutes >= 16 * 60 + 5) return { ran: false, why: "outside market hours" };
-  const got = await kvSetNx("flowguard/shadow/tick-lock", now.toISOString(), 170);
-  if (!got) return { ran: false, why: "throttled (≤ 1 tick / 170 s)" };
+  const got = await kvSetNx("flowguard/shadow/tick-lock", now.toISOString(), TICK_LOCK_SEC);
+  if (!got) return { ran: false, why: "throttled (≤ 1 tick / 10 min)" };
   const out: Record<string, unknown> = {};
   const step = async (name: string, fn: () => Promise<unknown>) => {
     try {
@@ -30,10 +40,9 @@ export async function runShadowTick(now = new Date()) {
       out[name] = { ok: false, error: e instanceof Error ? e.message.slice(0, 160) : "failed" };
     }
   };
-  // Paper account (TEST): before this, paper ticks only ran in after() hooks of page routes, so with nobody on
-  // the site entries, stops/targets and the 15:30 ET time stops stalled (Oct 7: last tick 1:19 PM CT).
-  // Normal tick = entries + exits (exits ≤ every 15 min, own 120 s throttle). Once a day after 15:30 ET a forced
-  // tick re-checks every position so time stops close before the bell.
+  // Paper account (TEST): entries + exits. Exit checks run on this same 10-min cadence.
+  // Once a day after 15:30 ET a forced tick re-checks every position so time stops close before the bell.
+  // The paper work itself also refuses to repeat inside PAPER_TICK_GAP_S (default 10 min).
   await step("paper", async () => {
     const minutes = c.minutes;
     let force = false;
@@ -43,23 +52,38 @@ export async function runShadowTick(now = new Date()) {
     const r = await runAsUwJob("paper", () => paperTick({ force, now }));
     return { note: `${r.ran ? (force ? "forced time-stop check" : "tick") : r.reason}; opened ${r.opened}, closed ${r.closed}, exitCheck ${r.exitCheck}` };
   });
-  await step("fadeWatch", () => loadFadeWatch({ now, refresh: true }));
-  await step("followThrough", () => loadFollowThrough({ now }));
+  // Chain scan is cheap when its 20-min stamp says it is not due, and the snapshot itself is unchanged.
   await step("chainScan", () => loadChainScan({ now, refresh: true }));
-  // TEST MODE (FLOWGUARD_TASTY_TEST=1, default off): Tastytrade bid/ask vs UW comparison log only; 0 UW calls, own 10-min throttle.
-  if (tastyTestEnabled()) await step("tastyCompare", () => runTastyCompare({ now }));
-  // TEST MODE (FLOWGUARD_GROK_WIDE=1 + FLOWGUARD_LESSONS_TEST=1, default off): Grok + lessons on the wide pool the live lists cut.
-  // 0 flow calls (tape read with allowUw:false); grading = 1 UW historic per candidate after its time stop; own $ ledger.
-  if (grokWideEnabled()) await step("grokWide", () => runGrokWide({ now }));
-  // TEST MODE (on unless FLOWGUARD_GROK_GEX_DEX=0, and only when the wide lane is on): GEX/DEX Grok lane on rows the wide reviewer judged; own $ ledger,
-  // ≤ 3 cached UW greek-exposure calls per new ticker-day; skips any tick where the wide step just billed. Never changes live picks.
-  if (grokGexDexEnabled()) await step("grokGexDex", () => runGrokGexDex({ now }));
-  // TEST MODE (on unless FLOWGUARD_CLAUDE_SECOND=0; needs wide lane + ANTHROPIC_API_KEY): Claude second-opinion on the same wide rows Grok judged;
-  // own $ ledger under the shared $3 quiet-test total; 0 UW calls; never changes live picks.
-  if (claudeSecondEnabled()) await step("claudeSecond", () => runClaudeSecond({ now }));
-  // TEST MODE (on unless FLOWGUARD_GPT_THIRD=0; needs wide lane + OPENAI_API_KEY): GPT third-opinion on the same wide rows Grok judged;
-  // own $ ledger under the shared $3 quiet-test total; 0 UW calls; never changes live picks. No-ops when OPENAI_API_KEY is missing.
-  if (gptThirdEnabled()) await step("gptThird", () => runGptThird({ now }));
+  const study = await kvSetNx("flowguard/shadow/study-lock", now.toISOString(), STUDY_LOCK_SEC);
+  if (study) {
+    await step("fadeWatch", () => loadFadeWatch({ now, refresh: true }));
+    // Gap-chase rescores Picks / Premove / Morning. Follow-through then reads that log and does not score again.
+    await step("gapChase", () => loadGapChase({ now, refresh: true }));
+    await step("followThrough", () => loadFollowThrough({ now, refresh: true }));
+    // Optional test lanes are imported only when their flags are on, so a normal tick does not parse them.
+    if (process.env.FLOWGUARD_TASTY_TEST === "1") {
+      const { runTastyCompare } = await import("@/lib/shadow/tasty-compare");
+      await step("tastyCompare", () => runTastyCompare({ now }));
+    }
+    if (wideLaneOn()) {
+      const { runGrokWide } = await import("@/lib/shadow/wide-pool");
+      await step("grokWide", () => runGrokWide({ now }));
+      if (process.env.FLOWGUARD_GROK_GEX_DEX?.trim() !== "0") {
+        const { runGrokGexDex } = await import("@/lib/shadow/grok-gex-dex");
+        await step("grokGexDex", () => runGrokGexDex({ now }));
+      }
+      if (process.env.FLOWGUARD_CLAUDE_SECOND?.trim() !== "0" && process.env.ANTHROPIC_API_KEY?.trim()) {
+        const { runClaudeSecond } = await import("@/lib/shadow/claude-second");
+        await step("claudeSecond", () => runClaudeSecond({ now }));
+      }
+      if (process.env.FLOWGUARD_GPT_THIRD?.trim() !== "0" && process.env.OPENAI_API_KEY?.trim()) {
+        const { runGptThird } = await import("@/lib/shadow/gpt-third");
+        await step("gptThird", () => runGptThird({ now }));
+      }
+    }
+  } else {
+    out.study = { ok: true, note: "throttled (≤ 1 study pass / 15 min)" };
+  }
   await flushUwUsage().catch(() => undefined);
-  return { ran: true, at: now.toISOString(), jobs: out };
+  return { ran: true, at: now.toISOString(), study, jobs: out };
 }

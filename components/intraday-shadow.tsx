@@ -2,6 +2,8 @@
 
 import { useEffect, useState } from "react";
 
+import { BOARD_REFRESH_MS } from "@/lib/refresh";
+
 type Usage = {
   day: string;
   tokenCount: number | null;
@@ -29,7 +31,7 @@ const signed = (v: number) => `${v >= 0 ? "+" : ""}${v}%`;
 
 async function getJson<T>(url: string): Promise<T | null> {
   try {
-    const r = await fetch(url, { cache: "no-store" });
+    const r = await fetch(url);
     return r.ok ? ((await r.json()) as T) : null;
   } catch {
     return null;
@@ -51,7 +53,7 @@ export function IntradayShadowPanel() {
     };
     // Deferred so it never competes with the live board fetches.
     const first = setTimeout(() => void load(), 8000);
-    const id = setInterval(() => void load(), 3 * 60_000);
+    const id = setInterval(() => void load(), BOARD_REFRESH_MS);
     return () => {
       clearTimeout(first);
       clearInterval(id);

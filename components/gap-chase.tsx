@@ -5,6 +5,7 @@ import { FlaskConical } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
+import { BOARD_REFRESH_MS } from "@/lib/refresh";
 
 /** TEST / SHADOW gap-up chase checker — client side. Flags only; never filters or re-ranks live picks. */
 
@@ -37,14 +38,17 @@ type View = {
   error?: string;
 };
 
-const POLL_MS = 3 * 60_000;
 const Ctx = createContext<{ view: View | null; reload: () => void }>({ view: null, reload: () => undefined });
+
+export function useGapChase() {
+  return useContext(Ctx);
+}
 
 export function GapChaseProvider({ children }: { children: ReactNode }) {
   const [view, setView] = useState<View | null>(null);
   const reload = useCallback(async () => {
     try {
-      const r = await fetch("/api/shadow/gap-chase", { cache: "no-store" });
+      const r = await fetch("/api/shadow/gap-chase");
       if (r.ok) setView((await r.json()) as View);
     } catch {
       // Shadow only — ignore.
@@ -53,7 +57,7 @@ export function GapChaseProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     // Defer the first load so it never competes with the live board fetches.
     const first = setTimeout(() => void reload(), 4000);
-    const id = setInterval(() => void reload(), POLL_MS);
+    const id = setInterval(() => void reload(), BOARD_REFRESH_MS);
     return () => {
       clearTimeout(first);
       clearInterval(id);

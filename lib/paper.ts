@@ -54,10 +54,10 @@ import type { AiPick, AiPicksResponse, WatchQuote } from "@/lib/types";
  * score is study/ai-trader-books/week-YYYY-MM-DD.json and is also attached to this view as aiTrader.
  *
  * Ticks run after responses (`after()`) on /api/ai-picks, /api/lanes, /api/puts, /api/lottery,
- * /api/watches/check and /api/paper, plus a daily Vercel cron after the close. A tick runs at most every
- * PAPER_TICK_GAP_S (default 120 s) and only in market hours (9:30–16:00 ET) unless forced by cron/admin.
+ * /api/watches/check and /api/paper, plus /api/shadow/tick. A tick runs at most every
+ * PAPER_TICK_GAP_S (default 600 s) and only in market hours (9:30–16:00 ET) unless forced by cron/admin.
  * UW: one option-contracts call per distinct underlying (batched symbols) for new fills, and the same for
- * open positions at most every 15 min — capped by PAPER_UW_DAILY_CAP (default 800).
+ * open positions at most every 10 min — capped by PAPER_UW_DAILY_CAP (default 800).
  */
 
 export const PAPER_DISCLAIMER = "Paper / test mode — not real money, not financial advice. FlowGuard never places orders.";
@@ -72,13 +72,14 @@ const K_MAIN = "paper:main-picks";
 const K_GAP = "paper:tick-gap";
 const snapKey = (day: string) => `paper:snapshot:${day}`;
 
-const EXIT_CHECK_GAP_MS = 15 * 60_000;
+const EXIT_CHECK_GAP_MS = 10 * 60_000;
 const MAX_CLOSED_KEPT = 1000;
 const MAX_SKIPS_KEPT = 60;
 
 function tickGapSec(): number {
   const v = Number(process.env.PAPER_TICK_GAP_S);
-  return Number.isFinite(v) && v >= 10 ? v : 120;
+  // 10 min, same cadence as the exit check. Set PAPER_TICK_GAP_S to override (min 10).
+  return Number.isFinite(v) && v >= 10 ? v : 600;
 }
 function uwDailyCap(): number {
   const v = Number(process.env.PAPER_UW_DAILY_CAP);
@@ -105,6 +106,12 @@ type MainPicksDoc = { day: string; at: string; engine: string; picks: MainPickLi
 
 export type PaperTracking = { open: PaperPosition[]; closed: PaperClosed[] };
 export type PaperState = { positions: PaperPosition[]; closed: PaperClosed[]; bal: PaperBalanceDoc; tracking: PaperTracking; isNew?: boolean };
+
+/** Open positions only. Fade-watch uses this so it does not parse the closed-trade book or the AI-trader panel. */
+export async function loadOpenPaperPositions(): Promise<PaperPosition[]> {
+  const positions = await kvGet<PaperPosition[]>(K_POS, { maxAgeMs: 30_000 });
+  return Array.isArray(positions) ? positions : [];
+}
 
 async function loadState(): Promise<PaperState> {
   const [positions, closed, bal, track] = await kvGetMany<unknown>([K_POS, K_CLOSED, K_BAL, K_TRACK]);
@@ -423,9 +430,9 @@ export type TickResult = {
 let localInflight: Promise<TickResult> | null = null;
 
 /**
- * One paper tick: open new taken picks, then (≤ every 15 min) check exits. Safe to call often:
- * throttled by a shared Redis gap key and a per-instance in-flight guard. `force` (cron/admin) ignores
- * the gap and the market-hours gate (time stops after the close use the last quote).
+ * One paper tick: open new taken picks, then (≤ every 10 min) check exits. Safe to call often:
+ * throttled by a shared Redis gap key (default 10 min) and a per-instance in-flight guard. `force` (cron/admin)
+ * ignores the gap and the market-hours gate (time stops after the close use the last quote).
  */
 export async function paperTick(opts: { force?: boolean; ai?: AiPicksResponse | null; now?: Date } = {}): Promise<TickResult> {
   if (localInflight) return localInflight;
@@ -591,7 +598,7 @@ async function runTick(opts: { force?: boolean; ai?: AiPicksResponse | null; now
     bal.seen = [...seen].filter((k) => k.split(":")[1] >= addSessionsBack(today, 10));
   }
 
-  // 2) Exits (≤ every 15 min; forced runs always check).
+  // 2) Exits (≤ every 10 min; forced runs always check).
   const lastCheck = bal.lastExitCheckAt ? Date.parse(bal.lastExitCheckAt) : 0;
   if (state.positions.length + state.tracking.open.length > 0 && (opts.force || now.getTime() - lastCheck >= EXIT_CHECK_GAP_MS)) {
     res.exitCheck = true;
