@@ -8,6 +8,7 @@ import { GROK_GEX_LESSONS } from "@/lib/shadow/grok-gex-lessons";
 import { lessonsSystemPrompt } from "@/lib/shadow/lessons-review";
 import { callShadowLlm, estimateCost, shadowLlmConfig } from "@/lib/shadow/llm";
 import { parseGexStrikes, type GexStrike } from "@/lib/shadow/signals-core";
+import { kvGetMany, kvSet } from "@/lib/kv";
 import { loadDoc, saveDoc } from "@/lib/shadow/store";
 import type { LlmUsageRecord } from "@/lib/shadow/types";
 import { grokWideEnabled, loadWideDay, parseBatch, WIDE_RULE, type WideDoc } from "@/lib/shadow/wide-pool";
@@ -31,8 +32,11 @@ import { runAsUwJob, uwJobBudgetOk } from "@/lib/uw-usage";
  *    plus the owner's $3/day total across quiet test-mode ledgers (shadow + grok-wide + grok-gex-dex), checked before each batch.
  *    ≤ FLOWGUARD_GROK_GEX_DEX_MAX candidates/day (default 300, hard max 500), ≤ 60 per run in batches of 20, ≥ 40 min apart.
  *  - UW: ≤ 3 calls per new ticker-day (all-expiry strike incl. DEX, nearest-weekly strike-expiry, prior-day strike for the DEX change; 12h cache) and the computed
- *    rows are kept in the doc, ≤ 40 new tickers per run, under the shared 35,000/day job stop. Grading = 0 calls
+ *    rows are kept for the day, ≤ 40 new tickers per run, under the shared 35,000/day job stop. Grading = 0 calls
  *    (reuses the wide doc's grades).
+ *  - Redis bandwidth: the parsed GEX rows (~98% of the old doc, ~1.3 MB gzipped by close) live in one small key per ticker-day
+ *    (ROWS_KEY), not in the day doc, so each 15-min study pass reads a ~50 KB doc and a run reads only the rows of the tickers it
+ *    reviews. Day docs written before the split still carry `gexRows` and stay readable (moved out on the next run that saves).
  */
 
 const KIND = "grok-gex-dex";
@@ -44,6 +48,11 @@ const RUN_TO_ET = 15 * 60;
 const RUN_MIN_INTERVAL_MS = 40 * 60_000;
 /** Do not start in the same few minutes the wide step just billed (keeps one heavy LLM job per tick). */
 const WIDE_COOLDOWN_MS = 4 * 60_000;
+/** Per ticker-day GEX rows. Only reused within the same trading day, so a short TTL. */
+const ROWS_KEY = (day: string, ticker: string) => `flowguard/shadow/grok-gex-dex-rows-${day}-${ticker}.json`;
+const ROWS_TTL_SEC = 3 * 86400;
+
+type GexRows = { all: GexStrike[]; weekly: GexStrike[]; dex?: DexStrike[]; dexPrior?: DexStrike[] };
 
 export type GexDoc = {
   day: string;
@@ -55,8 +64,10 @@ export type GexDoc = {
   reviewed: string[];
   context: Record<string, GexContext | null>;
   judgements: Record<string, WideJudgement>;
-  /** ticker → parsed GEX rows ({all, weekly}); kept so later runs reuse them (0 extra UW calls). */
-  gexRows: Record<string, { all: GexStrike[]; weekly: GexStrike[]; dex?: DexStrike[]; dexPrior?: DexStrike[] }>;
+  /** Tickers whose parsed GEX rows are stored under ROWS_KEY for this day (later runs reuse them: 0 extra UW calls). */
+  gexTickers?: string[];
+  /** Legacy (docs written before the per-ticker split): ticker → parsed GEX rows inline. Read-only; moved out on save. */
+  gexRows?: Record<string, GexRows>;
   llm: { spendUsd: number; usage: LlmUsageRecord[]; lastRunAt: string | null; lastError?: string };
   uwCalls: number;
 };
@@ -85,7 +96,7 @@ function blank(day: string): GexDoc {
     reviewed: [],
     context: {},
     judgements: {},
-    gexRows: {},
+    gexTickers: [],
     llm: { spendUsd: 0, usage: [], lastRunAt: null },
     uwCalls: 0,
   };
@@ -140,9 +151,26 @@ async function reviewStep(now: Date): Promise<{ note: string; uwCalls: number }>
   let todo = wide.candidates.filter((x) => wide.judgements[x.contract] && !done.has(x.contract));
   if (!todo.length) return { note: "no new judged wide rows", uwCalls: 0 };
 
-  // GEX rows per ticker (reuse stored rows; ≤ NEW_TICKERS_PER_RUN new tickers, 2 UW calls each).
+  // GEX rows per ticker (reuse stored rows; ≤ NEW_TICKERS_PER_RUN new tickers, 3 UW calls each).
+  const rowsByTicker = new Map<string, GexRows>();
+  const stored = new Set(doc.gexTickers ?? []);
+  // Legacy doc (rows inline): adopt them and move them to per-ticker keys when this run saves.
+  const legacy = doc.gexRows ?? {};
+  for (const [t, r] of Object.entries(legacy)) rowsByTicker.set(t, r);
+  const todoTickers = [...new Set(todo.map((x) => x.ticker))];
+  const toRead = todoTickers.filter((t) => stored.has(t) && !rowsByTicker.has(t));
+  if (toRead.length) {
+    const got = await kvGetMany<GexRows>(toRead.map((t) => ROWS_KEY(day, t))).catch((): Array<GexRows | null> => []);
+    toRead.forEach((t, i) => {
+      const r = got[i];
+      if (r && Array.isArray(r.all)) rowsByTicker.set(t, r);
+      else stored.delete(t); // unreadable: treat as not fetched (same as before the split, when it would be missing)
+    });
+  }
+  const has = (t: string) => rowsByTicker.has(t);
   const uwOk = (await hasUnusualWhalesKey()) && !(await isUwBlocked());
-  const newTickers = [...new Set(todo.map((x) => x.ticker))].filter((t) => !doc.gexRows[t]).slice(0, NEW_TICKERS_PER_RUN);
+  const newTickers = todoTickers.filter((t) => !has(t)).slice(0, NEW_TICKERS_PER_RUN);
+  const fresh: string[] = [];
   let uwCalls = 0;
   if (uwOk && newTickers.length && (await uwJobBudgetOk(newTickers.length * 3))) {
     const weekly = nearestWeeklyExpiry(day);
@@ -153,23 +181,39 @@ async function reviewStep(now: Date): Promise<{ note: string; uwCalls: number }>
         const wk = parseGexStrikes(await fetchGexByStrikeExpiry(t, day, weekly));
         const prior = parseDexStrikes(await fetchGexByStrike(t, priorWeekday(day)).catch(() => []));
         uwCalls += 3;
-        doc.gexRows[t] = { all: parseGexStrikes(raw), weekly: wk, dex: parseDexStrikes(raw), dexPrior: prior };
+        rowsByTicker.set(t, { all: parseGexStrikes(raw), weekly: wk, dex: parseDexStrikes(raw), dexPrior: prior });
+        fresh.push(t);
       } catch {
         uwCalls += 1;
       }
     }
   }
+  // Persist new (and legacy inline) rows in their own keys; the doc keeps only the ticker list.
+  const toWrite = [...fresh, ...Object.keys(legacy).filter((t) => !stored.has(t))];
+  for (let i = 0; i < toWrite.length; i += 8) {
+    const slice = toWrite.slice(i, i + 8);
+    const ok = await Promise.all(slice.map((t) => kvSet(ROWS_KEY(day, t), rowsByTicker.get(t), { tier: "hot", ttlSec: ROWS_TTL_SEC }).catch(() => false)));
+    slice.forEach((t, j) => {
+      if (ok[j]) stored.add(t);
+    });
+  }
+  const moveLegacy = Object.keys(legacy).every((t) => stored.has(t));
+  const commitRows = () => {
+    doc.gexTickers = [...stored];
+    if (doc.gexRows && moveLegacy) delete doc.gexRows;
+  };
   // Only rows whose ticker now has GEX (or UW is unavailable: send with "GEX: unavailable" rather than stall).
-  todo = todo.filter((x) => doc.gexRows[x.ticker] || !uwOk).slice(0, room);
+  todo = todo.filter((x) => has(x.ticker) || !uwOk).slice(0, room);
   if (!todo.length) {
     doc.uwCalls += uwCalls;
+    commitRows();
     await saveDoc(KIND, day, doc);
     return { note: "waiting for GEX rows", uwCalls };
   }
 
   const weeklyExpiry = nearestWeeklyExpiry(day);
   for (const x of todo) {
-    const rows = doc.gexRows[x.ticker];
+    const rows = rowsByTicker.get(x.ticker);
     const targetSpot = targetSpotFor(x);
     doc.context[x.contract] = rows
       ? {
@@ -184,6 +228,7 @@ async function reviewStep(now: Date): Promise<{ note: string; uwCalls: number }>
   }
   doc.reviewed.push(...todo.map((x) => x.contract));
   doc.uwCalls += uwCalls;
+  commitRows();
   doc.llm.lastRunAt = now.toISOString();
   doc.llm.lastError = undefined;
   doc.updatedAt = now.toISOString();
