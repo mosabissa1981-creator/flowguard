@@ -19,7 +19,8 @@ import { gunzipSync, gzipSync } from "node:zlib";
  *  4. "memory" – per instance only.
  *
  * Every read is served from an in-memory copy first (maxAgeMs). Writes are skipped when the JSON is unchanged.
- * Values > 32 KB are gzip+base64 encoded in Redis (bandwidth: free tier is 10 GB/month).
+ * Values > 1 KB are gzip+base64 encoded in Redis (bandwidth: free tier is 10 GB/month). Reads accept both forms, so
+ * values written before this threshold changed (plain JSON) stay readable, and older code reads the gz: form too.
  */
 
 export type KvTier = "hot" | "rare";
@@ -30,7 +31,8 @@ type MemEntry = { at: number; value: unknown; json: string | null; persistedJson
 const mem = new Map<string, MemEntry>();
 const DEFAULT_MAX_AGE_MS = 15_000;
 const BLOB_READ_GAP_MS = 5 * 60_000;
-const GZIP_OVER = 32 * 1024;
+/** Was 32 KB; 1 KB cuts the many 2–32 KB paper / lane-book / study docs ~4–6x on every read and write. */
+const GZIP_OVER = 1024;
 
 function env(name: string): string {
   return process.env[name]?.trim() ?? "";
@@ -92,6 +94,39 @@ function utcDay(): string {
   return new Date().toISOString().slice(0, 10);
 }
 
+// Sampled bandwidth meter: approximate bytes sent + received per key family, flushed with the sampled op counter (no extra
+// round trips) into one hash per UTC day, so the next quota scare can be read instead of estimated (kvHealth / admin diag).
+const BYTES_KEY = (day: string) => `flowguard/ops/redis-bytes-${day}`;
+let famBytes = new Map<string, number>();
+
+/** "flowguard/tape/2026-12-01/b07.json" → "flowguard/tape/D/bN.json"; "spread:q:NVDA261224C00180000" → "spread:q:X". */
+function keyFamily(key: string): string {
+  return key
+    .replace(/\d{4}-\d{2}-\d{2}/g, "D")
+    .replace(/[A-Z.]{1,6}\d{6}[CP]\d{8}/g, "X")
+    .replace(/grok-gex-dex-rows-D-[A-Z.]+/g, "grok-gex-dex-rows-D-T")
+    .replace(/\d+/g, "N")
+    .slice(0, 80);
+}
+
+function meterBytes(commands: (string | number)[][], results: unknown[] | null) {
+  try {
+    commands.forEach((c, i) => {
+      const key = typeof c[1] === "string" ? c[1] : "";
+      if (!key || key.startsWith("flowguard/ops/")) return;
+      let n = 0;
+      for (const a of c) n += String(a).length;
+      const r = results?.[i];
+      if (typeof r === "string") n += r.length;
+      else if (Array.isArray(r)) for (const x of r) n += String(x).length;
+      const f = keyFamily(key);
+      famBytes.set(f, (famBytes.get(f) ?? 0) + n);
+    });
+  } catch {
+    /* metering must never break a read/write */
+  }
+}
+
 function opDay(): OpDay {
   const d = utcDay();
   if (ops.day !== d) ops = { day: d, redisCmds: 0, redisErrors: 0, blobReads: 0, blobWrites: 0, blobSkipped: 0, reported: 0 };
@@ -147,8 +182,19 @@ async function redis(commands: (string | number)[][]): Promise<unknown[] | null>
   o.redisCmds += commands.length;
   // Sampled global counter (one extra command per 100).
   const sample = Math.floor(o.redisCmds / 100) > o.reported;
-  const batch = sample ? [...commands, ["INCRBY", `flowguard/ops/redis-${o.day}`, 100], ["EXPIRE", `flowguard/ops/redis-${o.day}`, 3 * 86400]] : commands;
-  if (sample) o.reported = Math.floor(o.redisCmds / 100);
+  let batch: (string | number)[][] = commands;
+  if (sample) {
+    o.reported = Math.floor(o.redisCmds / 100);
+    batch = [...commands, ["INCRBY", `flowguard/ops/redis-${o.day}`, 100], ["EXPIRE", `flowguard/ops/redis-${o.day}`, 3 * 86400]];
+    // Byte meter: top families only (bounded extra commands per 100).
+    const sorted = [...famBytes.entries()].sort((a, b) => b[1] - a[1]);
+    const top = sorted.slice(0, 8);
+    famBytes = new Map(sorted.slice(8)); // the rest waits for the next flush
+    if (top.length) {
+      for (const [f, n] of top) batch.push(["HINCRBY", BYTES_KEY(o.day), f, n]);
+      batch.push(["EXPIRE", BYTES_KEY(o.day), 10 * 86400]);
+    }
+  }
   const body = JSON.stringify(batch);
   // Large tape buckets: allow more time than tiny GET/SET round trips.
   const timeoutMs = Math.min(12_000, 4000 + Math.ceil(body.length / 100_000) * 1000);
@@ -165,7 +211,9 @@ async function redis(commands: (string | number)[][]): Promise<unknown[] | null>
     const err = out.find((r) => r.error);
     if (err) throw new Error(String(err.error).slice(0, 160));
     redisConsecutiveErrors = 0;
-    return out.slice(0, commands.length).map((r) => r.result);
+    const results = out.slice(0, commands.length).map((r) => r.result);
+    meterBytes(commands, results);
+    return results;
   } catch (e) {
     o.redisErrors += 1;
     redisConsecutiveErrors += 1;
@@ -182,7 +230,8 @@ async function redis(commands: (string | number)[][]): Promise<unknown[] | null>
 
 function encode(json: string): string {
   if (json.length <= GZIP_OVER) return json;
-  return `gz:${gzipSync(json).toString("base64")}`;
+  const gz = `gz:${gzipSync(json).toString("base64")}`;
+  return gz.length < json.length ? gz : json;
 }
 
 function decode(raw: string): unknown {
@@ -435,14 +484,18 @@ export async function kvHealth() {
   mem.delete(key);
   const back = kvBackend() === "blob" ? null : await kvGet<{ stamp?: string }>(key, { fresh: true });
   let globalRedisOpsToday: number | null = null;
+  let globalRedisBytesToday: Record<string, number> | null = null;
   if (kvBackend() === "redis") {
     const out = await redis([["GET", `flowguard/ops/redis-${utcDay()}`]]);
     globalRedisOpsToday = out ? Number(out[0] ?? 0) : null;
+    globalRedisBytesToday = await kvHgetAll(BYTES_KEY(utcDay())).catch(() => null);
   }
   return {
     ...kvStats(),
     roundTrip: kvBackend() === "blob" ? "skipped (blob lite never writes hot keys)" : wrote && back?.stamp === stamp ? "ok" : "failed",
     globalRedisOpsToday,
+    /** Sampled approx. bytes by key family today (flushed every 100 commands per instance; unflushed tails are lost, so a floor). */
+    globalRedisBytesToday,
     ms: Date.now() - t0,
   };
 }
