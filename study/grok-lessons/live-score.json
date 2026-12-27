@@ -1,29 +1,29 @@
 {
  "mode": "TEST MODE study only: lessons_review shadow verdicts graded on the study book. Never affects live picks.",
- "generated_at": "2026-12-18T22:35:50+00:00",
+ "generated_at": "2026-12-25T22:26:17+00:00",
  "window": {
   "since": "2026-10-12",
-  "until": "2026-12-18"
+  "until": "2026-12-25"
  },
  "label_rule": "study book: EOD mark vs flow print (or skip-time mid), +/-15% = winner/loser, else flat",
- "verdicts": 360,
- "graded": 262,
- "not_in_book": 98,
+ "verdicts": 380,
+ "graded": 279,
+ "not_in_book": 101,
  "take": {
-  "n": 43,
-  "W": 9,
+  "n": 46,
+  "W": 10,
   "L": 20,
-  "F": 14,
-  "win_pct": 20.9,
-  "avg_outcome_pct": -15.4
+  "F": 16,
+  "win_pct": 21.7,
+  "avg_outcome_pct": -14.3
  },
  "pass": {
-  "n": 219,
+  "n": 233,
   "W": 74,
   "L": 72,
-  "F": 73,
-  "win_pct": 33.8,
-  "avg_outcome_pct": 6.6
+  "F": 87,
+  "win_pct": 31.8,
+  "avg_outcome_pct": 5.9
  },
  "passed_winners": [
   "2026-10-13 NVDA261030C00240000 +62%",
@@ -144,7 +144,10 @@
   "2026-12-15 SPY270115C00703000 L -32%",
   "2026-12-16 SPY270115C00710000 W +22%",
   "2026-12-18 RDDT270115C00115000 W +27%",
-  "2026-12-18 SPY261231C00720000 W +41%"
+  "2026-12-18 SPY261231C00720000 W +41%",
+  "2026-12-23 UNH270115C00365000 F -11%",
+  "2026-12-23 NVDA270115C00133000 W +26%",
+  "2026-12-24 NVDA270108C00142000 F -11%"
  ],
  "days": {
   "2026-10-12": {
@@ -340,6 +343,22 @@
    "verdicts": 8
   },
   "2026-12-18": {
+   "shadow_doc": true,
+   "verdicts": 8
+  },
+  "2026-12-21": {
+   "shadow_doc": true,
+   "verdicts": 6
+  },
+  "2026-12-22": {
+   "shadow_doc": false,
+   "verdicts": 0
+  },
+  "2026-12-23": {
+   "shadow_doc": true,
+   "verdicts": 6
+  },
+  "2026-12-24": {
    "shadow_doc": true,
    "verdicts": 8
   }
@@ -4663,6 +4682,246 @@
    "why": "Prem $91k under $100k. Also same-direction index bet as SPY if both taken.",
    "grade": "W",
    "outcome_pct": 21.2,
+   "study_only": null
+  },
+  {
+   "day": "2026-12-21",
+   "contract": "ETHA270115P00034000",
+   "ticker": null,
+   "side": null,
+   "judge": "pass",
+   "confidence": 52,
+   "why": "Prem $61k under $100k; Monday ETF put with no held-selloff tape. Small print, puts strict.",
+   "grade": null,
+   "outcome_pct": null,
+   "study_only": null
+  },
+  {
+   "day": "2026-12-21",
+   "contract": "SPY270115P00697000",
+   "ticker": "SPY",
+   "side": "put",
+   "judge": "pass",
+   "confidence": 48,
+   "why": "Monday index put; selloff-hold not confirmed. SPY/QQQ puts are one bet. Puts lose often.",
+   "grade": "F",
+   "outcome_pct": -13.1,
+   "study_only": null
+  },
+  {
+   "day": "2026-12-21",
+   "contract": "QQQ270108P00675000",
+   "ticker": "QQQ",
+   "side": "put",
+   "judge": "pass",
+   "confidence": 48,
+   "why": "Same Monday index-put cluster as SPY. No proof tape stays below open. Prem only $108k.",
+   "grade": "F",
+   "outcome_pct": -3.5,
+   "study_only": null
+  },
+  {
+   "day": "2026-12-21",
+   "contract": "GDX270115P00077000",
+   "ticker": "GDX",
+   "side": "put",
+   "judge": "pass",
+   "confidence": 55,
+   "why": "Prem $47k and score 84 miss the quality bucket; early GDX put still a worse coin flip.",
+   "grade": "F",
+   "outcome_pct": -13.8,
+   "study_only": null
+  },
+  {
+   "day": "2026-12-21",
+   "contract": "QQQ270115P00660000",
+   "ticker": null,
+   "side": null,
+   "judge": "pass",
+   "confidence": 48,
+   "why": "Index put with no held-selloff tape; puts lost every exit test. Wrong if selloff is holding.",
+   "grade": null,
+   "outcome_pct": null,
+   "study_only": null
+  },
+  {
+   "day": "2026-12-21",
+   "contract": "GLD270115P00320000",
+   "ticker": "GLD",
+   "side": "put",
+   "judge": "pass",
+   "confidence": 52,
+   "why": "Noon 12:04 CT ETF put; late prints and puts are worse flips. Wrong if tape gaps its way.",
+   "grade": "F",
+   "outcome_pct": 0.2,
+   "study_only": null
+  },
+  {
+   "day": "2026-12-23",
+   "contract": "UNH270115C00365000",
+   "ticker": "UNH",
+   "side": "call",
+   "judge": "take",
+   "confidence": 52,
+   "why": "Early call, ask $6.45, prem $418k, DTE 23, score>=90. Quality-shaped; spread unshown so thin edge, not a sure thing.",
+   "grade": "F",
+   "outcome_pct": -10.7,
+   "study_only": null
+  },
+  {
+   "day": "2026-12-23",
+   "contract": "NVDA270115C00133000",
+   "ticker": "NVDA",
+   "side": "call",
+   "judge": "take",
+   "confidence": 48,
+   "why": "Pre-9CT call in $2-$10 band, prem>=$100k, DTE 23. Different issuer than UNH; missing spread keeps confidence capped.",
+   "grade": "W",
+   "outcome_pct": 26.5,
+   "study_only": null
+  },
+  {
+   "day": "2026-12-23",
+   "contract": "MU270115C00770000",
+   "ticker": "MU",
+   "side": "call",
+   "judge": "pass",
+   "confidence": 38,
+   "why": "Same-day semi call as NVDA (one bet). Ask $45 is $30+ neutral/weaker band; no need for a third correlated take.",
+   "grade": "F",
+   "outcome_pct": -2.1,
+   "study_only": null
+  },
+  {
+   "day": "2026-12-23",
+   "contract": "QQQ270129C00695000",
+   "ticker": "QQQ",
+   "side": "call",
+   "judge": "pass",
+   "confidence": 55,
+   "why": "Noon print; prem >$3M not better; spread unknown so not quality bucket. Wrong if tight early follow-through gaps up.",
+   "grade": "F",
+   "outcome_pct": 11.0,
+   "study_only": null
+  },
+  {
+   "day": "2026-12-23",
+   "contract": "SPY270115C00735000",
+   "ticker": "SPY",
+   "side": "call",
+   "judge": "pass",
+   "confidence": 58,
+   "why": "Prem $99k under $100k skip; 12:31 CT noon print. Wrong if a gap-up still clears the thin edge.",
+   "grade": "F",
+   "outcome_pct": 12.8,
+   "study_only": null
+  },
+  {
+   "day": "2026-12-23",
+   "contract": "AVGO270115C00370000",
+   "ticker": null,
+   "side": null,
+   "judge": "pass",
+   "confidence": 50,
+   "why": "Lone late print, ask $33 neutral, spread unknown. Wrong if spread<=4% and next gap favors the call.",
+   "grade": null,
+   "outcome_pct": null,
+   "study_only": null
+  },
+  {
+   "day": "2026-12-24",
+   "contract": "IWM270104C00269000",
+   "ticker": "IWM",
+   "side": "call",
+   "judge": "pass",
+   "confidence": 58,
+   "why": "Ask $1.84 under $2 and premium $28k under $100k; cheap early prints lose to spread and gap stops.",
+   "grade": "F",
+   "outcome_pct": -13.0,
+   "study_only": null
+  },
+  {
+   "day": "2026-12-24",
+   "contract": "SPY270105C00745000",
+   "ticker": "SPY",
+   "side": "call",
+   "judge": "pass",
+   "confidence": 55,
+   "why": "Early call, ask ok, score high, but premium $55k is noise under the $100k floor.",
+   "grade": "F",
+   "outcome_pct": -3.6,
+   "study_only": null
+  },
+  {
+   "day": "2026-12-24",
+   "contract": "SPY270129C00762000",
+   "ticker": "SPY",
+   "side": "call",
+   "judge": "pass",
+   "confidence": 52,
+   "why": "DTE 36 is fine, but premium $94k misses $100k and same issuer as the other SPY.",
+   "grade": "F",
+   "outcome_pct": 2.8,
+   "study_only": null
+  },
+  {
+   "day": "2026-12-24",
+   "contract": "NVDA270108C00142000",
+   "ticker": "NVDA",
+   "side": "call",
+   "judge": "take",
+   "confidence": 48,
+   "why": "Only quality-leaning call: ask $5.74, prem $115k, score 123, DTE 15, pre-9CT, repeat ticker. Wrong if spread>4% or gap down.",
+   "grade": "F",
+   "outcome_pct": -11.1,
+   "study_only": null
+  },
+  {
+   "day": "2026-12-24",
+   "contract": "PENG270115C00040000",
+   "ticker": "PENG",
+   "side": "call",
+   "judge": "pass",
+   "confidence": 54,
+   "why": "Ask, DTE, and early print ok, but premium $85k is under $100k so not quality bucket.",
+   "grade": "F",
+   "outcome_pct": -5.9,
+   "study_only": null
+  },
+  {
+   "day": "2026-12-24",
+   "contract": "NVDA270115C00145000",
+   "ticker": "NVDA",
+   "side": "call",
+   "judge": "pass",
+   "confidence": 56,
+   "why": "Same issuer as the NVDA take; premium $82k also under $100k. One contract per issuer.",
+   "grade": "F",
+   "outcome_pct": -4.4,
+   "study_only": null
+  },
+  {
+   "day": "2026-12-24",
+   "contract": "INTC270115C00060000",
+   "ticker": "INTC",
+   "side": "call",
+   "judge": "pass",
+   "confidence": 57,
+   "why": "Early score-ok call, but premium $29k is small-print noise under $100k.",
+   "grade": "F",
+   "outcome_pct": -12.5,
+   "study_only": null
+  },
+  {
+   "day": "2026-12-24",
+   "contract": "RIOT270115C00019500",
+   "ticker": "RIOT",
+   "side": "call",
+   "judge": "pass",
+   "confidence": 60,
+   "why": "Ask $0.75, premium $34k, and score 89 all fail the skip rules.",
+   "grade": "F",
+   "outcome_pct": -14.7,
    "study_only": null
   }
  ]
