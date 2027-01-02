@@ -1,29 +1,29 @@
 {
  "mode": "TEST MODE study only: lessons_review shadow verdicts graded on the study book. Never affects live picks.",
- "generated_at": "2026-12-25T22:26:17+00:00",
+ "generated_at": "2027-01-01T22:27:13+00:00",
  "window": {
   "since": "2026-10-12",
-  "until": "2026-12-25"
+  "until": "2027-01-01"
  },
  "label_rule": "study book: EOD mark vs flow print (or skip-time mid), +/-15% = winner/loser, else flat",
- "verdicts": 380,
- "graded": 279,
+ "verdicts": 407,
+ "graded": 306,
  "not_in_book": 101,
  "take": {
-  "n": 46,
+  "n": 49,
   "W": 10,
-  "L": 20,
-  "F": 16,
-  "win_pct": 21.7,
-  "avg_outcome_pct": -14.3
+  "L": 21,
+  "F": 18,
+  "win_pct": 20.4,
+  "avg_outcome_pct": -14.2
  },
  "pass": {
-  "n": 233,
+  "n": 257,
   "W": 74,
-  "L": 72,
-  "F": 87,
-  "win_pct": 31.8,
-  "avg_outcome_pct": 5.9
+  "L": 78,
+  "F": 105,
+  "win_pct": 28.8,
+  "avg_outcome_pct": 4.6
  },
  "passed_winners": [
   "2026-10-13 NVDA261030C00240000 +62%",
@@ -147,7 +147,10 @@
   "2026-12-18 SPY261231C00720000 W +41%",
   "2026-12-23 UNH270115C00365000 F -11%",
   "2026-12-23 NVDA270115C00133000 W +26%",
-  "2026-12-24 NVDA270108C00142000 F -11%"
+  "2026-12-24 NVDA270108C00142000 F -11%",
+  "2026-12-30 SPY270122C00744000 L -36%",
+  "2026-12-30 TSLA270115C00410000 F +1%",
+  "2026-12-30 ANT270115C00160000 F -2%"
  ],
  "days": {
   "2026-10-12": {
@@ -361,6 +364,22 @@
   "2026-12-24": {
    "shadow_doc": true,
    "verdicts": 8
+  },
+  "2026-12-28": {
+   "shadow_doc": true,
+   "verdicts": 8
+  },
+  "2026-12-29": {
+   "shadow_doc": true,
+   "verdicts": 9
+  },
+  "2026-12-30": {
+   "shadow_doc": true,
+   "verdicts": 8
+  },
+  "2026-12-31": {
+   "shadow_doc": true,
+   "verdicts": 2
   }
  },
  "rows": [
@@ -4922,6 +4941,330 @@
    "why": "Ask $0.75, premium $34k, and score 89 all fail the skip rules.",
    "grade": "F",
    "outcome_pct": -14.7,
+   "study_only": null
+  },
+  {
+   "day": "2026-12-28",
+   "contract": "QQQ270108P00650000",
+   "ticker": "QQQ",
+   "side": "put",
+   "judge": "pass",
+   "confidence": 55,
+   "why": "Prem $58k under $100k noise floor; Monday index put without a held selloff. Ask ok, but not quality.",
+   "grade": "L",
+   "outcome_pct": -38.1,
+   "study_only": null
+  },
+  {
+   "day": "2026-12-28",
+   "contract": "QQQ270108P00683000",
+   "ticker": "QQQ",
+   "side": "put",
+   "judge": "pass",
+   "confidence": 48,
+   "why": "Best tape (ask/prem/score/early/11d) but Monday put, no held-selloff confirm; puts lose on avg.",
+   "grade": "L",
+   "outcome_pct": -29.2,
+   "study_only": null
+  },
+  {
+   "day": "2026-12-28",
+   "contract": "SPY270115P00680000",
+   "ticker": "SPY",
+   "side": "put",
+   "judge": "pass",
+   "confidence": 58,
+   "why": "Ask $0.91 under $2 lotto; cheap gap-stop risk. Same index-put bet as QQQ anyway.",
+   "grade": "L",
+   "outcome_pct": -38.5,
+   "study_only": null
+  },
+  {
+   "day": "2026-12-28",
+   "contract": "IBIT270115P00026000",
+   "ticker": "IBIT",
+   "side": "put",
+   "judge": "pass",
+   "confidence": 58,
+   "why": "Ask $0.87 under $2; skip cheap prints even with prem and score in range.",
+   "grade": "F",
+   "outcome_pct": -11.5,
+   "study_only": null
+  },
+  {
+   "day": "2026-12-28",
+   "contract": "ETHA270108P00035000",
+   "ticker": "ETHA",
+   "side": "put",
+   "judge": "pass",
+   "confidence": 60,
+   "why": "Ask under $2 and prem $37k; fails quality bucket on two hard skips.",
+   "grade": "L",
+   "outcome_pct": -16.1,
+   "study_only": null
+  },
+  {
+   "day": "2026-12-28",
+   "contract": "GLD270115P00320000",
+   "ticker": "GLD",
+   "side": "put",
+   "judge": "pass",
+   "confidence": 55,
+   "why": "Prem $55k under $100k. Score 90 alone is not an edge; Monday put tilt.",
+   "grade": "F",
+   "outcome_pct": -4.1,
+   "study_only": null
+  },
+  {
+   "day": "2026-12-28",
+   "contract": "IBIT270219P00028000",
+   "ticker": "IBIT",
+   "side": "put",
+   "judge": "pass",
+   "confidence": 60,
+   "why": "DTE 53 is 46+ avoid; score 84 and prem $56k also fail. Same issuer as other IBIT.",
+   "grade": "F",
+   "outcome_pct": -5.5,
+   "study_only": null
+  },
+  {
+   "day": "2026-12-28",
+   "contract": "USO270129P00140000",
+   "ticker": "USO",
+   "side": "put",
+   "judge": "pass",
+   "confidence": 57,
+   "why": "Score 73 under 90. Ask, prem, and 32 DTE fine, but not the quality bucket.",
+   "grade": "F",
+   "outcome_pct": 12.0,
+   "study_only": null
+  },
+  {
+   "day": "2026-12-29",
+   "contract": "IWM270122P00260000",
+   "ticker": "IWM",
+   "side": "put",
+   "judge": "pass",
+   "confidence": 58,
+   "why": "Ask $1.64 under $2 skip; index put without confirmed selloff holding. Early/premium/score OK but cheap lotto fails quality bucket.",
+   "grade": "F",
+   "outcome_pct": 7.9,
+   "study_only": null
+  },
+  {
+   "day": "2026-12-29",
+   "contract": "SPY270115P00691000",
+   "ticker": "SPY",
+   "side": "put",
+   "judge": "pass",
+   "confidence": 60,
+   "why": "Ask $0.75 far under $2. Same index-put cluster as IWM; no tide-below-open confirm. Premium/score cannot override cheap-ask skip.",
+   "grade": "F",
+   "outcome_pct": 2.7,
+   "study_only": null
+  },
+  {
+   "day": "2026-12-29",
+   "contract": "EWZ270115P00029830",
+   "ticker": "EWZ",
+   "side": "put",
+   "judge": "pass",
+   "confidence": 60,
+   "why": "Ask $0.49, premium $25k, score 76 all fail hard skips. ETF put still not quality-bucket; 0 takes is valid.",
+   "grade": "F",
+   "outcome_pct": -6.1,
+   "study_only": null
+  },
+  {
+   "day": "2026-12-29",
+   "contract": "IWM270129P00255000",
+   "ticker": "IWM",
+   "side": "put",
+   "judge": "pass",
+   "confidence": 55,
+   "why": "Ask $1.45 under $2 lotto band; prem over $3M is not an edge. Early print cannot override cheap-ask skip.",
+   "grade": "F",
+   "outcome_pct": 8.3,
+   "study_only": null
+  },
+  {
+   "day": "2026-12-29",
+   "contract": "USO270115P00130000",
+   "ticker": "USO",
+   "side": "put",
+   "judge": "pass",
+   "confidence": 52,
+   "why": "Prem $57k under $100k and 12:33 CT noon print. Puts need stricter filters; not quality bucket.",
+   "grade": "F",
+   "outcome_pct": 6.1,
+   "study_only": null
+  },
+  {
+   "day": "2026-12-29",
+   "contract": "DRAM270115P00037000",
+   "ticker": "DRAM",
+   "side": "put",
+   "judge": "pass",
+   "confidence": 55,
+   "why": "Ask $1.26 and prem $25k fail hard skips; noon lone-style print. Single-stock puts also blocked.",
+   "grade": "F",
+   "outcome_pct": 2.4,
+   "study_only": null
+  },
+  {
+   "day": "2026-12-29",
+   "contract": "KRE270115P00061500",
+   "ticker": "KRE",
+   "side": "put",
+   "judge": "pass",
+   "confidence": 52,
+   "why": "Ask $1.36 under $2 and prem $55k under $100k. Score 92 cannot offset cheap small print.",
+   "grade": "F",
+   "outcome_pct": 2.9,
+   "study_only": null
+  },
+  {
+   "day": "2026-12-29",
+   "contract": "GLD270115P00312000",
+   "ticker": "GLD",
+   "side": "put",
+   "judge": "pass",
+   "confidence": 48,
+   "why": "Prem $49k under $100k, 11:03 print, same issuer as other GLD. Not quality bucket.",
+   "grade": "F",
+   "outcome_pct": 9.9,
+   "study_only": null
+  },
+  {
+   "day": "2026-12-29",
+   "contract": "GLD270115P00340000",
+   "ticker": "GLD",
+   "side": "put",
+   "judge": "pass",
+   "confidence": 42,
+   "why": "Only near-bucket put: score floor 90, not pre-9, spread unknown, no held selloff. Extra-strict on puts.",
+   "grade": "F",
+   "outcome_pct": 7.4,
+   "study_only": null
+  },
+  {
+   "day": "2026-12-30",
+   "contract": "IWM270122C00269000",
+   "ticker": "IWM",
+   "side": "call",
+   "judge": "pass",
+   "confidence": 40,
+   "why": "Clean early call but same-direction index bet as SPY; one index call only.",
+   "grade": "L",
+   "outcome_pct": -42.7,
+   "study_only": null
+  },
+  {
+   "day": "2026-12-30",
+   "contract": "SPY270122C00744000",
+   "ticker": "SPY",
+   "side": "call",
+   "judge": "take",
+   "confidence": 54,
+   "why": "Early repeat SPY call, ask $5.91, prem $296k, 23 DTE. Wrong on a gap-down stop.",
+   "grade": "L",
+   "outcome_pct": -36.2,
+   "study_only": null
+  },
+  {
+   "day": "2026-12-30",
+   "contract": "SPY270129C00735000",
+   "ticker": "SPY",
+   "side": "call",
+   "judge": "pass",
+   "confidence": 48,
+   "why": "Same issuer as the K744 call; only one contract per issuer.",
+   "grade": "L",
+   "outcome_pct": -26.2,
+   "study_only": null
+  },
+  {
+   "day": "2026-12-30",
+   "contract": "MSFT270205C00445000",
+   "ticker": "MSFT",
+   "side": "call",
+   "judge": "pass",
+   "confidence": 42,
+   "why": "Ask $31.85 is the weak $30+ band; not cleaner than $2-$10 calls.",
+   "grade": "F",
+   "outcome_pct": 6.6,
+   "study_only": null
+  },
+  {
+   "day": "2026-12-30",
+   "contract": "IBM270115C00300000",
+   "ticker": "IBM",
+   "side": "call",
+   "judge": "pass",
+   "confidence": 38,
+   "why": "Early but morning-only lone print and score just 93; thinner edge.",
+   "grade": "F",
+   "outcome_pct": -12.9,
+   "study_only": null
+  },
+  {
+   "day": "2026-12-30",
+   "contract": "AMZN270115C00280000",
+   "ticker": "AMZN",
+   "side": "call",
+   "judge": "pass",
+   "confidence": 40,
+   "why": "Ask/prem ok but lone morning print; prefer multi-lane names.",
+   "grade": "F",
+   "outcome_pct": -8.6,
+   "study_only": null
+  },
+  {
+   "day": "2026-12-30",
+   "contract": "TSLA270115C00410000",
+   "ticker": "TSLA",
+   "side": "call",
+   "judge": "take",
+   "confidence": 48,
+   "why": "Early $5.05 ask, prem $154k, 16 DTE, multi-lane. Wrong if TSLA gaps down.",
+   "grade": "F",
+   "outcome_pct": 1.0,
+   "study_only": null
+  },
+  {
+   "day": "2026-12-30",
+   "contract": "ANT270115C00160000",
+   "ticker": "ANT",
+   "side": "call",
+   "judge": "take",
+   "confidence": 46,
+   "why": "Early ask $6.50, prem $131k, 16 DTE, multi-lane. Wrong if spread >4% or gap stop.",
+   "grade": "F",
+   "outcome_pct": -2.5,
+   "study_only": null
+  },
+  {
+   "day": "2026-12-31",
+   "contract": "SLV270129C00036500",
+   "ticker": "SLV",
+   "side": "call",
+   "judge": "pass",
+   "confidence": 55,
+   "why": "Ask and 29 DTE ok, early print, but prem $87k and score 76 miss the quality bucket. Wrong if a tight spread plus a larger follow-on print.",
+   "grade": "F",
+   "outcome_pct": -11.5,
+   "study_only": null
+  },
+  {
+   "day": "2026-12-31",
+   "contract": "GLD270219C00350000",
+   "ticker": "GLD",
+   "side": "call",
+   "judge": "pass",
+   "confidence": 58,
+   "why": "50 DTE is in the avoid band, prem $65k and score 73 fail. Early call only. Wrong if DTE were 11-45 with score>=90 and prem>=$100k.",
+   "grade": "F",
+   "outcome_pct": -6.1,
    "study_only": null
   }
  ]
