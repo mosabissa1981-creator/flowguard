@@ -6,6 +6,7 @@ import {
   AI_TRADER_LIVE_SPREAD_MAX,
   AI_TRADER_STUDY_BOOST_END,
 } from "@/lib/ai-trader-study-boost";
+import { AI_LEARN_OPEN_RISK, AI_LEARN_STUDY_FILL_CAP } from "@/lib/ai-learn-more";
 import { issuerKey, sectorOf, type ConcentrationCaps } from "@/lib/issuers";
 import type { AiTraderSource, PaperBookId } from "@/lib/paper-core";
 
@@ -285,6 +286,11 @@ export function selectAiTraderFills(
     mainSourceWhy: string;
     notBeforeMs?: number | null;
     studyBoost?: boolean;
+    /**
+     * Learning-more (FLOWGUARD_AI_LEARN_MORE, default on): each AI book (Grok / Claude / GPT) paper-fills up to
+     * AI_LEARN_STUDY_FILL_CAP study-tier takes. Quality caps, the rules book and the main copy are unchanged.
+     */
+    learnMore?: boolean;
   },
 ): AiTraderFill[] {
   const regimeCaps = capsForRegime(opts.regimeLabel);
@@ -304,18 +310,24 @@ export function selectAiTraderFills(
   for (const row of applyDayCaps(picked.get(opts.mainSource) ?? [], mainHeld, caps)) {
     out.push(toFill(row, "main", opts.mainSource, opts.mainSource, opts.mainSourceWhy, "quality", false));
   }
-  if (!boost) return out;
+  if (!boost && !opts.learnMore) return out;
+  const learnOnly = !boost;
   const notBefore = opts.notBeforeMs ?? null;
   const studyRows = rows.filter((row) => {
     if (!qualityFloorReason(row) || liveFloorReason(row) || hardGuardReason(row, opts.blockEtfPuts)) return false;
     if (notBefore != null && row.firstSeenAt && Date.parse(row.firstSeenAt) < notBefore) return false;
     return true;
   });
-  const studyCaps = { ...regimeCaps, listCap: AI_TRADER_BOOST_FILL_CAP };
+  const studyCaps = learnOnly
+    ? { ...regimeCaps, maxPerIssuer: Math.max(regimeCaps.maxPerIssuer, 3), maxPerSector: Math.max(regimeCaps.maxPerSector, 5), listCap: AI_LEARN_STUDY_FILL_CAP }
+    : { ...regimeCaps, listCap: AI_TRADER_BOOST_FILL_CAP };
   for (const source of ["grok", "claude", "gpt"] as const) {
     const book = AI_TRADER_BOOK_ID[source];
     const rowsForBook = applyDayCaps(judged(studyRows, source), heldFor(opts.held, book, "study"), studyCaps);
-    for (const row of rowsForBook) out.push(toFill(row, book, source, null, null, "study", true));
+    for (const row of rowsForBook) {
+      const fill = toFill(row, book, source, null, null, "study", true);
+      out.push(learnOnly ? { ...fill, openRiskCapPct: AI_LEARN_OPEN_RISK } : fill);
+    }
   }
   return out;
 }

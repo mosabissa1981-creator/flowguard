@@ -1,6 +1,12 @@
 import "server-only";
 
 import { ledgerSpend, TEST_MODE_GROK_DAY_CAP_USD, testModeGrokBatchFits, testModeGrokSpend } from "@/lib/llm-ledger";
+import {
+  AI_LEARN_FOLLOW_DAILY_MAX,
+  AI_LEARN_FOLLOW_INTERVAL_MS,
+  AI_LEARN_FOLLOW_PER_RUN,
+  aiLearnMoreEnabled,
+} from "@/lib/ai-learn-more";
 import { tradingDateET } from "@/lib/session";
 import { etClock } from "@/lib/shadow/budget";
 import { dexView, gexContextLine, gexView, nearestWeeklyExpiry, parseDexStrikes, targetSpotFor, type DexStrike, type GexContext } from "@/lib/shadow/gex-context-core";
@@ -62,6 +68,8 @@ export type GexDoc = {
   updatedAt: string;
   /** Contracts (from the wide doc) this lane has sent to Grok. */
   reviewed: string[];
+  /** Learning-more: contracts already retried once after a claimed batch returned no judgement. */
+  retried?: string[];
   context: Record<string, GexContext | null>;
   judgements: Record<string, WideJudgement>;
   /** Tickers whose parsed GEX rows are stored under ROWS_KEY for this day (later runs reuse them: 0 extra UW calls). */
@@ -83,7 +91,14 @@ function envNum(name: string, def: number, max: number): number {
 }
 
 export function grokGexDexLimits() {
-  return { usdCap: envNum("FLOWGUARD_GROK_GEX_DEX_USD", 0.75, 1), dailyMax: Math.floor(envNum("FLOWGUARD_GROK_GEX_DEX_MAX", 300, 500)) };
+  const learn = aiLearnMoreEnabled();
+  return {
+    usdCap: envNum("FLOWGUARD_GROK_GEX_DEX_USD", 0.75, 1),
+    dailyMax: Math.floor(envNum("FLOWGUARD_GROK_GEX_DEX_MAX", learn ? AI_LEARN_FOLLOW_DAILY_MAX : 300, learn ? AI_LEARN_FOLLOW_DAILY_MAX : 500)),
+    learnMore: learn,
+    perRun: learn ? AI_LEARN_FOLLOW_PER_RUN : PER_RUN,
+    intervalMs: learn ? AI_LEARN_FOLLOW_INTERVAL_MS : RUN_MIN_INTERVAL_MS,
+  };
 }
 
 function blank(day: string): GexDoc {
@@ -132,8 +147,8 @@ async function reviewStep(now: Date): Promise<{ note: string; uwCalls: number }>
   if (wideLast && now.getTime() - wideLast < WIDE_COOLDOWN_MS) return { note: "wide step just ran — next tick", uwCalls: 0 };
   const doc = (await loadGexDexDay(day)) ?? blank(day);
   const last = doc.llm.lastRunAt ? Date.parse(doc.llm.lastRunAt) : 0;
-  if (last && now.getTime() - last < RUN_MIN_INTERVAL_MS) return { note: "throttled (≥ 40 min between GEX/DEX runs)", uwCalls: 0 };
-  const { usdCap, dailyMax } = grokGexDexLimits();
+  const { usdCap, dailyMax, learnMore, perRun, intervalMs } = grokGexDexLimits();
+  if (last && now.getTime() - last < intervalMs) return { note: `throttled (≥ ${Math.round(intervalMs / 60_000)} min between GEX/DEX runs)`, uwCalls: 0 };
   const spent = Math.max(doc.llm.spendUsd, await ledgerSpend("grok-gex-dex", day).catch(() => doc.llm.spendUsd));
   if (spent >= usdCap) return { note: `GEX Grok budget $${usdCap.toFixed(2)} reached`, uwCalls: 0 };
   let quietNow: number;
@@ -143,12 +158,19 @@ async function reviewStep(now: Date): Promise<{ note: string; uwCalls: number }>
     return { note: "test-mode Grok total unreadable — batch skipped", uwCalls: 0 };
   }
   if (quietNow >= TEST_MODE_GROK_DAY_CAP_USD) return { note: `test-mode Grok total $${TEST_MODE_GROK_DAY_CAP_USD.toFixed(2)} reached`, uwCalls: 0 };
-  const room = Math.min(PER_RUN, dailyMax - doc.reviewed.length);
+  const room = Math.min(perRun, dailyMax - doc.reviewed.length);
   if (room <= 0) return { note: `daily cap ${dailyMax} candidates reached`, uwCalls: 0 };
 
   // Same rows the current Grok judged (so the comparison is like for like), oldest first.
   const done = new Set(doc.reviewed);
   let todo = wide.candidates.filter((x) => wide.judgements[x.contract] && !done.has(x.contract));
+  // Learning-more: rows an earlier run claimed but never judged (failed batch or $3 skip) get another chance.
+  if (learnMore) {
+    const retried = new Set(doc.retried ?? []);
+    const retry = wide.candidates.filter((x) => wide.judgements[x.contract] && done.has(x.contract) && !doc.judgements[x.contract] && !retried.has(x.contract));
+    todo = [...retry, ...todo];
+    if (retry.length) doc.retried = [...retried, ...retry.map((x) => x.contract)];
+  }
   if (!todo.length) return { note: "no new judged wide rows", uwCalls: 0 };
 
   // GEX rows per ticker (reuse stored rows; ≤ NEW_TICKERS_PER_RUN new tickers, 3 UW calls each).
@@ -226,7 +248,7 @@ async function reviewStep(now: Date): Promise<{ note: string; uwCalls: number }>
         }
       : null;
   }
-  doc.reviewed.push(...todo.map((x) => x.contract));
+  for (const x of todo) if (!done.has(x.contract)) doc.reviewed.push(x.contract);
   doc.uwCalls += uwCalls;
   commitRows();
   doc.llm.lastRunAt = now.toISOString();

@@ -20,6 +20,7 @@ import {
   type WeekScore,
 } from "@/lib/ai-trader-books-core";
 import { studyBoostEnabled, studyBoostUntil, AI_TRADER_BOOST_FILL_CAP, AI_TRADER_BOOST_OPEN_RISK } from "@/lib/ai-trader-study-boost";
+import { aiLearnMoreEnabled } from "@/lib/ai-learn-more";
 import { kvGet, kvGetMany, kvSet, kvSetNx } from "@/lib/kv";
 import type { PaperClosed, PaperPosition } from "@/lib/paper-core";
 import { round2 } from "@/lib/paper-core";
@@ -124,6 +125,7 @@ export async function gatherAiTraderFills(opts: {
     mainSourceWhy: resolved.why,
     notBeforeMs: opts.startedAtMs,
     studyBoost: aiTraderStudyBoostOn(opts.today),
+    learnMore: aiLearnMoreEnabled(),
   });
 }
 
