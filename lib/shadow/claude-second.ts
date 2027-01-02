@@ -1,6 +1,13 @@
 import "server-only";
 
 import { byScoreThenEarlier, claudeSecondPace, studyBoostEnabled } from "@/lib/ai-trader-study-boost";
+import {
+  AI_LEARN_CLAUDE_USD,
+  AI_LEARN_FOLLOW_DAILY_MAX,
+  AI_LEARN_FOLLOW_INTERVAL_MS,
+  AI_LEARN_FOLLOW_PER_RUN,
+  aiLearnMoreEnabled,
+} from "@/lib/ai-learn-more";
 import { ledgerSpend, TEST_MODE_GROK_DAY_CAP_USD, quietTestBatchGate } from "@/lib/llm-ledger";
 import { tradingDateET } from "@/lib/session";
 import { etClock } from "@/lib/shadow/budget";
@@ -46,6 +53,8 @@ export type ClaudeSecondDoc = {
   updatedAt: string;
   /** Contracts (from the wide doc) this lane has sent to Claude. */
   reviewed: string[];
+  /** Learning-more: contracts already retried once after a claimed batch returned no judgement. */
+  retried?: string[];
   judgements: Record<string, WideJudgement>;
   llm: { spendUsd: number; usage: LlmUsageRecord[]; lastRunAt: string | null; lastError?: string };
 };
@@ -63,12 +72,15 @@ function envNum(name: string, def: number, max: number): number {
 export function claudeSecondLimits(now = new Date()) {
   const boost = studyBoostEnabled(process.env.FLOWGUARD_AI_TRADER_STUDY_BOOST, tradingDateET(now));
   const pace = claudeSecondPace(boost);
+  const learn = aiLearnMoreEnabled();
   return {
-    usdCap: envNum("FLOWGUARD_CLAUDE_SECOND_USD", pace.usdDefault, pace.usdHard),
-    dailyMax: Math.floor(envNum("FLOWGUARD_CLAUDE_SECOND_MAX", pace.dailyMaxDefault, pace.dailyMaxHard)),
+    // Learning-more: Claude may spend up to $1.50/day (was $0.75); the shared $3 quiet-test total still gates every batch.
+    usdCap: envNum("FLOWGUARD_CLAUDE_SECOND_USD", learn ? Math.max(pace.usdDefault, AI_LEARN_CLAUDE_USD) : pace.usdDefault, learn ? AI_LEARN_CLAUDE_USD : pace.usdHard),
+    dailyMax: Math.floor(envNum("FLOWGUARD_CLAUDE_SECOND_MAX", learn ? AI_LEARN_FOLLOW_DAILY_MAX : pace.dailyMaxDefault, learn ? AI_LEARN_FOLLOW_DAILY_MAX : pace.dailyMaxHard)),
     boost,
-    perRun: pace.perRun,
-    intervalMs: pace.intervalMs,
+    learnMore: learn,
+    perRun: learn ? Math.max(pace.perRun, AI_LEARN_FOLLOW_PER_RUN) : pace.perRun,
+    intervalMs: learn ? Math.min(pace.intervalMs, AI_LEARN_FOLLOW_INTERVAL_MS) : pace.intervalMs,
     fromEt: pace.fromEt,
     toEt: pace.toEt,
   };
@@ -106,7 +118,7 @@ async function reviewStep(now: Date): Promise<{ note: string; uwCalls: number }>
   const last = doc.llm.lastRunAt ? Date.parse(doc.llm.lastRunAt) : 0;
   const gapMin = Math.round(limits.intervalMs / 60_000);
   if (last && now.getTime() - last < limits.intervalMs) return { note: `throttled (≥ ${gapMin} min between Claude runs)`, uwCalls: 0 };
-  const { usdCap, dailyMax, boost, perRun } = limits;
+  const { usdCap, dailyMax, boost, learnMore, perRun } = limits;
   const spent = Math.max(doc.llm.spendUsd, await ledgerSpend("claude-second", day).catch(() => doc.llm.spendUsd));
   if (spent >= usdCap) return { note: `Claude second budget $${usdCap.toFixed(2)} reached`, uwCalls: 0 };
   const opened = await quietTestBatchGate(day, "claude-second", doc.llm.spendUsd, 0.01);
@@ -116,12 +128,19 @@ async function reviewStep(now: Date): Promise<{ note: string; uwCalls: number }>
 
   // Same rows Grok already judged. Boost spends the budget on higher-score, earlier rows first.
   const done = new Set(doc.reviewed);
-  const pending = wide.candidates.filter((x) => wide.judgements[x.contract] && !done.has(x.contract));
-  if (boost) pending.sort((a, b) => byScoreThenEarlier({ score: a.score, at: a.printTimeUtc, contract: a.contract }, { score: b.score, at: b.printTimeUtc, contract: b.contract }));
+  // Learning-more: rows a failed batch claimed but never judged get another chance (still inside dailyMax).
+  const pending = wide.candidates.filter((x) => wide.judgements[x.contract] && !done.has(x.contract) && !(learnMore && doc.judgements[x.contract]));
+  if (learnMore) {
+    const retried = new Set(doc.retried ?? []);
+    const retry = wide.candidates.filter((x) => done.has(x.contract) && !doc.judgements[x.contract] && wide.judgements[x.contract] && !retried.has(x.contract));
+    pending.push(...retry);
+    if (retry.length) doc.retried = [...retried, ...retry.map((x) => x.contract)];
+  }
+  if (boost || learnMore) pending.sort((a, b) => byScoreThenEarlier({ score: a.score, at: a.printTimeUtc, contract: a.contract }, { score: b.score, at: b.printTimeUtc, contract: b.contract }));
   const todo = pending.slice(0, room);
   if (!todo.length) return { note: "no new judged wide rows", uwCalls: 0 };
 
-  if (!boost) doc.reviewed.push(...todo.map((x) => x.contract));
+  if (!boost && !learnMore) doc.reviewed.push(...todo.map((x) => x.contract));
   doc.llm.lastRunAt = now.toISOString();
   doc.llm.lastError = undefined;
   doc.updatedAt = now.toISOString();
@@ -144,8 +163,8 @@ async function reviewStep(now: Date): Promise<{ note: string; uwCalls: number }>
       if (boost) break;
       continue;
     }
-    if (boost) {
-      doc.reviewed.push(...batch.map((x) => x.contract));
+    if (boost || learnMore) {
+      for (const x of batch) if (!doc.reviewed.includes(x.contract)) doc.reviewed.push(x.contract);
       doc.updatedAt = new Date().toISOString();
       await saveDoc(KIND, day, doc);
     }

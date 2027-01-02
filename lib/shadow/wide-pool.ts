@@ -1,6 +1,10 @@
 import "server-only";
 
 import { grokWidePace, byScoreThenEarlier, studyBoostEnabled } from "@/lib/ai-trader-study-boost";
+import {
+  AI_LEARN_WIDE_MAX_PER_ISSUER,
+  aiLearnMoreEnabled,
+} from "@/lib/ai-learn-more";
 import { kvSetNx } from "@/lib/kv";
 import { ledgerSpend, quietTestBatchGate } from "@/lib/llm-ledger";
 import { liveTimeStopDate } from "@/lib/exit-plan";
@@ -59,6 +63,8 @@ export type WideDoc = {
   grades: Record<string, WideGrade>;
   llm: { spendUsd: number; usage: LlmUsageRecord[]; lastRunAt: string | null; lastError?: string };
   uwGradeCalls: number;
+  /** Learning-more: contracts already retried once after Grok returned no judgement for them. */
+  retried?: string[];
 };
 
 export function grokWideEnabled(): boolean {
@@ -153,20 +159,38 @@ async function reviewStep(now: Date): Promise<string> {
     const gate = await quietTestBatchGate(day, "grok-wide", doc.llm.spendUsd, 0.01);
     if (!gate.ok) return gate.reason;
   }
-  const room = Math.min(perRun, dailyMax - doc.candidates.length);
-  if (room <= 0) return `daily cap ${dailyMax} candidates reached`;
+  const learn = aiLearnMoreEnabled();
+  // Learning-more: rows claimed by an earlier run that Grok never judged (a failed or short batch) get one retry.
+  const retried = new Set(doc.retried ?? []);
+  const retry = learn
+    ? doc.candidates.filter((x) => !doc.judgements[x.contract] && !retried.has(x.contract)).slice(0, perRun)
+    : [];
+  const room = Math.min(perRun - retry.length, dailyMax - doc.candidates.length);
+  if (room <= 0 && !retry.length) return `daily cap ${dailyMax} candidates reached`;
 
-  const tape = (await getSessionTape({ allowUw: false })).alerts;
-  if (!tape.length) return "session tape empty";
+  const tape = room > 0 ? (await getSessionTape({ allowUw: false })).alerts : [];
+  if (!tape.length && !retry.length) return room > 0 ? "session tape empty" : `daily cap ${dailyMax} candidates reached`;
   const shadow = await loadDoc<ShadowDay>("day", day);
   const exclude = new Set<string>([...(shadow?.candidates ?? []).map((x) => x.contract), ...doc.candidates.map((x) => x.contract)]);
   const issuerCounts: Record<string, number> = {};
   for (const x of doc.candidates) issuerCounts[issuerKey(x.ticker)] = (issuerCounts[issuerKey(x.ticker)] ?? 0) + 1;
-  const picked = selectWide(rankAlerts(tape, { now }), { now, exclude, limit: room, issuerCounts });
-  if (!picked.length) return "no new wide-pool candidates";
+  const picked =
+    room > 0 && tape.length
+      ? selectWide(rankAlerts(tape, { now }), {
+          now,
+          exclude,
+          limit: room,
+          issuerCounts,
+          maxPerIssuer: learn ? AI_LEARN_WIDE_MAX_PER_ISSUER : undefined,
+        })
+      : [];
+  if (!picked.length && !retry.length) return "no new wide-pool candidates";
   if (boost) picked.sort((a, b) => byScoreThenEarlier({ score: a.score, at: a.printTimeUtc, contract: a.contract }, { score: b.score, at: b.printTimeUtc, contract: b.contract }));
 
   doc.candidates.push(...picked);
+  if (retry.length) doc.retried = [...retried, ...retry.map((x) => x.contract)];
+  // Retries go first so a budget stop later in the run does not strand them again.
+  const work = [...retry, ...picked];
   doc.llm.lastRunAt = now.toISOString();
   doc.llm.lastError = undefined;
   doc.updatedAt = now.toISOString();
@@ -175,9 +199,9 @@ async function reviewStep(now: Date): Promise<string> {
   let judged = 0;
   let skippedForTotal = 0;
   const attempted = new Set<string>();
-  for (let i = 0; i < picked.length; i += BATCH) {
+  for (let i = 0; i < work.length; i += BATCH) {
     if (doc.llm.spendUsd >= usdCap) break;
-    const batch = picked.slice(i, i + BATCH);
+    const batch = work.slice(i, i + BATCH);
     const user = `As of ${now.toISOString()}. Candidates:\n${batch.map(wideFactLine).join("\n")}`;
     if (boost) {
       const observed = doc.llm.usage.reduce((max, u) => Math.max(max, u.costUsd), 0);
@@ -185,7 +209,7 @@ async function reviewStep(now: Date): Promise<string> {
       const gate = await quietTestBatchGate(day, "grok-wide", doc.llm.spendUsd, ceiling);
       if (!gate.ok) {
         doc.llm.lastError = gate.reason;
-        skippedForTotal += picked.length - i;
+        skippedForTotal += work.length - i;
         break;
       }
     }
@@ -209,7 +233,8 @@ async function reviewStep(now: Date): Promise<string> {
   doc.updatedAt = new Date().toISOString();
   await saveDoc(KIND, day, doc);
   const capBit = skippedForTotal ? `; skipped ${skippedForTotal} under the $3 test-mode total` : "";
-  return `reviewed ${judged}/${picked.length} new wide-pool candidates ($${doc.llm.spendUsd.toFixed(4)} today)${capBit}`;
+  const retryBit = retry.length ? ` + ${retry.length} retried unjudged` : "";
+  return `reviewed ${judged}/${work.length} wide-pool candidates (${picked.length} new${retryBit}) ($${doc.llm.spendUsd.toFixed(4)} today)${capBit}`;
 }
 
 function priorDays(today: string, n: number): string[] {

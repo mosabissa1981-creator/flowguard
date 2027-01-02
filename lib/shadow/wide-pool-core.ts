@@ -124,7 +124,7 @@ export function toWideCandidate(row: RankedFlow, tier: WideTier, now: Date): Wid
  */
 export function selectWide(
   rows: RankedFlow[],
-  opts: { now: Date; exclude: Set<string>; limit: number; issuerCounts?: Record<string, number> },
+  opts: { now: Date; exclude: Set<string>; limit: number; issuerCounts?: Record<string, number>; maxPerIssuer?: number },
 ): WideCandidate[] {
   const best = new Map<string, { row: RankedFlow; tier: WideTier }>();
   for (const row of rows) {
@@ -150,7 +150,7 @@ export function selectWide(
       if (t !== tier) continue;
       if (tier === "near-miss" && near >= nearCap) return;
       const iss = issuerKey(row.alert.ticker);
-      if ((counts[iss] ?? 0) >= WIDE_MAX_PER_ISSUER) continue;
+      if ((counts[iss] ?? 0) >= (opts.maxPerIssuer ?? WIDE_MAX_PER_ISSUER)) continue;
       const c = toWideCandidate(row, t, opts.now);
       if (!c || out.some((o) => o.contract === c.contract)) continue;
       counts[iss] = (counts[iss] ?? 0) + 1;
